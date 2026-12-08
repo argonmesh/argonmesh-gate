@@ -1,2 +1,74 @@
-# argonmesh-gate
-Zero-dependency A2A v1.0.1 &amp; Hybrid Post-Quantum (Ed25519 + NIST FIPS 205 SLH-DSA-SHA2-128f) AgentCard conformance CLI &amp; GitHub Action.
+# ArgonMesh Gate (`argonmesh-gate`)
+
+[![ArgonMesh Gate](https://img.shields.io/badge/ArgonMesh_Gate-IQ_150%2F150_Hybrid_PQC-10b981?style=flat-square)](https://argonmesh.com/?scan=https%3A%2F%2Fargonmesh.com%2F.well-known%2Fagent-card.json)
+[![License: MIT](https://img.shields.io/badge/License-MIT-38bdf8?style=flat-square)](LICENSE)
+[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B_Zero--Deps-0ea5e9?style=flat-square)](pyproject.toml)
+
+**ArgonMesh Gate** is a zero-dependency Python 3.10+ CLI, library, and composite GitHub Action that audits **Agent-to-Agent (`A2A v1.0.1`)** `/.well-known/agent-card.json` discovery documents in clean-room CI (`0` third-party packages, `0` telemetry) or over SSRF-confined public HTTPS.
+
+- **Web Console & Live Edge Scanner:** https://argonmesh.com/#scanner
+- **Companion Full Cryptographic & MCP Guard (`pip install mcp-tool-guard`):** https://github.com/khoap1220-hue/mcp-tool-guard
+
+---
+
+## What It Verifies (8 Dimensions · `IQ 0..150`)
+
+1. **`D1` Discovery & Schema Completeness:** Required A2A discovery fields (`name`, `description`, `skills[*].id/name`).
+2. **`D2` Public-HTTPS & SSRF Confinement:** Rejects `http://`, `localhost`, RFC1918 private networks, IPv6 loopback/link-local, cloud metadata IPs (`169.254.169.254`, `metadata.google.internal`), unsafe redirect hops, and `strict_v1` `provider.url` vs `supportedInterfaces[*].url` issuer mismatches.
+3. **`D3` Tool-Poisoning & Trojan-Source Defense:** Scans prose fields for prompt-override directives, injected `<system>` / `<tool_call>` tags, and Unicode bidi control characters (`U+202A..U+202E`, `U+2066..U+2069`).
+4. **`D4` Secret Leak DLP:** Blocks accidentally embedded API tokens (`sk-...`, `ghp_...`, `AKIA...`, PEM private keys) in AgentCard prose without false-positiving on base64url post-quantum signature blobs.
+5. **`D5` Classical RFC 8785 JCS Signature Envelope:** Validates detached RFC 8785 JSON Canonicalization Scheme (`JCS`) SHA-256 digests and `EdDSA` (`Ed25519` 64-byte) / `ES256` JWS headers.
+6. **`D6` Hybrid Post-Quantum Attestation (`NIST FIPS 205` / `FIPS 204`):** Verifies presence and exact byte-length invariants of `SLH-DSA-SHA2-128f` (`17,088`-byte signature) and `ML-DSA` hybrid JWS envelopes.
+7. **`D7` Protocol Capabilities & Input Modes:** Checks explicit `capabilities`, `defaultInputModes`, and `supportedInterfaces`.
+8. **`D8` JWKS Key-ID (`kid`) & Algorithm Cross-Binding:** Verifies every detached signature `kid` and `alg` against `/.well-known/jwks.json`.
+
+---
+
+## GitHub Action Usage (`uses: argonmesh/argonmesh-gate@v1`)
+
+```yaml
+name: A2A Conformance Gate
+on: [push, pull_request]
+
+jobs:
+  verify-agent-card:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: argonmesh/argonmesh-gate@v1
+        with:
+          target: .well-known/agent-card.json
+          jwks: .well-known/jwks.json
+          strict-v1: "true"
+```
+
+You can also probe a live production domain post-deploy:
+
+```yaml
+      - uses: argonmesh/argonmesh-gate@v1
+        with:
+          target: https://argonmesh.com/.well-known/agent-card.json
+          strict-v1: "true"
+          format: markdown
+```
+
+---
+
+## Local CLI Usage
+
+```bash
+# 1. Offline clean-room audit (0 network calls)
+python -m argonmesh_gate audit .well-known/agent-card.json --jwks .well-known/jwks.json --strict-v1
+
+# 2. Live SSRF-confined HTTPS probe + JSON or Markdown badge output
+python -m argonmesh_gate probe argonmesh.com --strict-v1 --format markdown
+
+# 3. Run unit test suite
+python -B -m pytest -q
+```
+
+---
+
+## License
+
+MIT © [ArgonMesh](https://argonmesh.com) · Principal Architect: [Khoa Phan](https://khoaphan.dev)

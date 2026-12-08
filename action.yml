@@ -1,0 +1,56 @@
+name: "ArgonMesh Gate — A2A & Hybrid PQC Conformance"
+description: "Zero-dependency CI gate auditing A2A v1.0.1 AgentCards for RFC 8785 JCS signatures (Ed25519 + SLH-DSA-SHA2-128f), SSRF confinement, and DLP."
+author: "ArgonMesh (https://argonmesh.com)"
+branding:
+  icon: "shield"
+  color: "blue"
+
+inputs:
+  target:
+    description: "Local path to agent-card.json or live HTTPS URL/domain"
+    required: true
+  jwks:
+    description: "Optional path to local jwks.json (used when target is a local file)"
+    required: false
+    default: ""
+  strict-v1:
+    description: "Enforce A2A v1.0.1 signed card and provider/interface domain parity"
+    required: false
+    default: "true"
+  format:
+    description: "Output format: text, json, or markdown"
+    required: false
+    default: "text"
+
+runs:
+  using: "composite"
+  steps:
+    - name: Run ArgonMesh Gate Verifier
+      shell: bash
+      env:
+        INPUT_TARGET: ${{ inputs.target }}
+        INPUT_JWKS: ${{ inputs.jwks }}
+        INPUT_STRICT: ${{ inputs.strict-v1 }}
+        INPUT_FORMAT: ${{ inputs.format }}
+        PYTHONPATH: ${{ github.action_path }}
+        PYTHONDONTWRITEBYTECODE: "1"
+      run: |
+        set -euo pipefail
+        ARGS=()
+        if [[ "$INPUT_TARGET" =~ ^https?:// ]] || [[ ! -f "$INPUT_TARGET" && "$INPUT_TARGET" == *.* && "$INPUT_TARGET" != *.json ]]; then
+          MODE="probe"
+          if [[ "$INPUT_STRICT" == "true" ]]; then
+            ARGS+=("--strict-v1")
+          else
+            ARGS+=("--no-strict-v1")
+          fi
+        else
+          MODE="audit"
+          if [[ -n "$INPUT_JWKS" && -f "$INPUT_JWKS" ]]; then
+            ARGS+=("--jwks" "$INPUT_JWKS")
+          fi
+          if [[ "$INPUT_STRICT" == "true" ]]; then
+            ARGS+=("--strict-v1")
+          fi
+        fi
+        python3 -B -m argonmesh_gate "$MODE" "$INPUT_TARGET" "${ARGS[@]}" --format "$INPUT_FORMAT"
