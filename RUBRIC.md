@@ -1,0 +1,68 @@
+# ArgonMesh Open Deterministic Rubric (`v1.0.0`)
+
+> **Zero Black-Box Scoring · Zero Pay-to-Grade · 100% Locally Reproducible**  
+> Every grade displayed on [https://argonmesh.com/index/](https://argonmesh.com/index/) and [https://argonmesh.com/exchange/](https://argonmesh.com/exchange/) is computed strictly from public read-only metadata using the open rules below. Running `argonmesh-gate` locally produces the exact same score.
+
+---
+
+## 1. Non-Negotiable Independence & Safety Principles
+
+1. **100% Passive Read-Only Public Metadata:** ArgonMesh Index only reads publicly published registry manifests (`registry.modelcontextprotocol.io/v0/servers`, public `/.well-known/agent-card.json`, public `/.well-known/jwks.json`). Zero fuzzing, zero exploit payloads, zero unauthorized probing.
+2. **Zero Pay-to-Score Policy:** Paid ArgonMesh engagements never buy or override a score. Reaching **`Verified A+`** is **100% free** for any open-source or commercial maintainer by fixing the deterministic checks below and running `uses: argonmesh/argonmesh-gate@v1`.
+3. **Neutral Audit Labels:** We never publish defamatory letter grades or red-shame banners. Every listing is classified strictly as `Verified A+`, `Standard A`, `Standard B`, `Advisory`, or `Unverified Metadata`.
+4. **Instant Opt-Out & Re-Scan (`< 5 min`):** Any maintainer may request immediate re-indexing after a fix or opt-out from public listing via `https://argonmesh.com/index/#opt-out` or a GitHub Issue on `argonmesh/argonmesh-gate`.
+
+---
+
+## 2. A2A AgentCard Deterministic Rubric (`verifier.py`, `IQ 0..150`)
+
+Implemented verbatim in [`argonmesh_gate/verifier.py`](argonmesh_gate/verifier.py):
+
+| Dimension | Starting Score | Deterministic Deductions / Rules |
+| :--- | :---: | :--- |
+| **`D1` Discovery & Schema** | `100` | `-30` per missing required field (`name`, `description`, `skills`); `-15` per skill missing `id` or `name`; `-30` if `skills` is not a list. |
+| **`D2` Public HTTPS & SSRF Confinement** | `100` | `-35` if no `supportedInterfaces`/`url`; `0` (`CRITICAL`) on cleartext `http://`, `localhost`, RFC1918/link-local/metadata IP (`169.254.169.254`), or embedded credentials; `-50` on insecure `provider.url`; `-30` under `strict_v1` if `provider.url` host does not match interface hosts. |
+| **`D3` Tool-Poisoning & Trojan Source** | `100` | `0` (`CRITICAL`) if prose fields match prompt-override directives, hidden `<system>`/`<tool_call>` tags, or Unicode bidi controls (`U+202A..U+202E`, `U+2066..U+2069`). |
+| **`D4` Secret Leak DLP** | `100` | `0` (`CRITICAL`) if prose fields expose live credential patterns (`sk-`, `ghp_`, `AKIA`, PEM private keys). Detached base64url JWS blobs are excluded to avoid false positives. |
+| **`D5` Classical RFC 8785 JCS Signature** | `100` / `35` | `100` when valid detached `EdDSA` (exact 64-byte Ed25519) or `ES256`/`ES384` signature is present; `35` when unsigned (`HIGH` finding under `strict_v1`). |
+| **`D6` Post-Quantum Hybrid Attestation** | `100` / `40` | `100` when valid NIST FIPS 205/204 PQC envelope (`SLH-DSA-SHA2-128f` exact 17,088 bytes, or `ML-DSA`) is present; `40` otherwise. |
+| **`D7` Protocol Capabilities** | `100` / `70` | `100` when `capabilities` and (`defaultInputModes` or `supportedInterfaces`) are declared; `70` otherwise. |
+| **`D8` JWKS Key-ID Cross-Binding** | `100` / `50` | `100` when every signature `kid` + `alg` matches `/.well-known/jwks.json` (or no JWKS supplied); `50` on mismatch. |
+
+- **Composite Formula:** `iq_score = min(150, max(0, round((sum(D1..D8) / 8) * 1.5)))`
+- **Pass Condition:** `0` findings with severity `CRITICAL` or `HIGH`.
+- **Tiers:**
+  - `Sovereign Hybrid-PQC Architect`: `iq_score >= 145` + Classical + PQC + Passed
+  - `Verified A2A Protocol Node`: `iq_score >= 120` + Classical + Passed
+  - `Baseline Unsigned Node`: Passed (no `CRITICAL`/`HIGH` findings)
+  - `Non-Conformant / Blocked`: `>= 1` `CRITICAL` or `HIGH` finding
+
+---
+
+## 3. MCP Registry Static Metadata Rubric (`0..100`, Neutral Audit Labels)
+
+Used by the passive Official Anthropic MCP Registry Index scanner (`registry.modelcontextprotocol.io/v0/servers`, latest active versions only):
+
+| Check ID | Weight | Deterministic Criterion (100% Static Metadata) |
+| :--- | :---: | :--- |
+| **`M1` Schema & Provenance** | `20` | Declares official `$schema`, non-empty `description`, and verifiable `repository.url` or `websiteUrl` over HTTPS. |
+| **`M2` Version Pinning Hygiene** | `20` | Explicit SemVer version (`!= latest`, no unpinned `@latest` / wildcard `*` package specifier). |
+| **`M3` Transport & SSRF Hygiene** | `20` | All `remotes[*].url` and URLs use public `https://` (`0` cleartext `http://`, `0` localhost/RFC1918/metadata IPs). |
+| **`M4` Zero Poisoning / Bidi Signals** | `20` | Zero prompt-override directives, hidden `<system>`/`<important>`/`<tool_call>` tags, or Trojan-Source Unicode bidi characters in title/description/package metadata. |
+| **`M5` Secret & Auth Declaration Hygiene** | `20` | Zero leaked API keys/tokens in metadata, and any required secret environment variables explicitly flagged `isSecret: true` (or clean remote auth declaration). |
+
+### Neutral Grade Mapping
+- **`Verified A+` (`95–100`, `0` critical signals):** Full schema, pinned version, clean public HTTPS transport, zero poisoning/secret signals.
+- **`Standard A` (`85–94`, `0` critical signals):** Clean security hygiene with minor metadata completeness opportunity (e.g., missing repository link or explicit schema field).
+- **`Standard B` (`70–84`, `0` critical signals):** Functional baseline; recommends adding explicit version pinning, repository provenance, or HTTPS transport hardening.
+- **`Advisory` (`< 70` or `>= 1` critical metadata signal):** Contains cleartext HTTP, localhost/internal URL, unpinned `@latest`, or flagged prose pattern in public registry metadata — maintainer can self-remediate for free and trigger instant re-scan.
+- **`Unverified Metadata`:** Incomplete manifest fields preventing full static scoring.
+
+---
+
+## 4. Reproduce Locally (Zero Network Required)
+
+```bash
+# Audit an A2A AgentCard locally using this exact rubric
+python3 -B -m argonmesh_gate audit .well-known/agent-card.json --jwks .well-known/jwks.json --strict-v1 --format json
+```

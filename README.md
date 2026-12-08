@@ -6,7 +6,10 @@
 
 **ArgonMesh Gate** is a zero-dependency Python 3.10+ CLI, library, and composite GitHub Action that audits **Agent-to-Agent (`A2A v1.0.1`)** `/.well-known/agent-card.json` discovery documents in clean-room CI (`0` third-party packages, `0` telemetry) or over SSRF-confined public HTTPS.
 
-- **Web Console & Live Edge Scanner:** https://argonmesh.com/#scanner
+- **Web Console & Live Edge Scanner:** https://argonmesh.com/#workbench
+- **Global MCP & A2A Security Index (100% Open Rubric):** https://argonmesh.com/index/
+- **Verified A2A & MCP Exchange:** https://argonmesh.com/exchange/
+- **Open Deterministic Scoring Rubric (`0` Pay-to-Score):** [RUBRIC.md](RUBRIC.md)
 - **Companion Full Cryptographic & MCP Guard (`pip install mcp-tool-guard`):** https://github.com/khoap1220-hue/mcp-tool-guard
 
 ---
