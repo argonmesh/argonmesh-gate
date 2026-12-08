@@ -45,17 +45,17 @@ Used by the passive Official Anthropic MCP Registry Index scanner (`registry.mod
 
 | Check ID | Weight | Deterministic Criterion (100% Static Metadata) |
 | :--- | :---: | :--- |
-| **`M1` Schema & Provenance** | `20` | Declares official `$schema`, non-empty `description`, and verifiable `repository.url` or `websiteUrl` over HTTPS. |
-| **`M2` Version Pinning Hygiene** | `20` | Explicit SemVer version (`!= latest`, no unpinned `@latest` / wildcard `*` package specifier). |
-| **`M3` Transport & SSRF Hygiene** | `20` | All `remotes[*].url` and URLs use public `https://` (`0` cleartext `http://`, `0` localhost/RFC1918/metadata IPs). |
-| **`M4` Zero Poisoning / Bidi Signals** | `20` | Zero prompt-override directives, hidden `<system>`/`<important>`/`<tool_call>` tags, or Trojan-Source Unicode bidi characters in title/description/package metadata. |
-| **`M5` Secret & Auth Declaration Hygiene** | `20` | Zero leaked API keys/tokens in metadata, and any required secret environment variables explicitly flagged `isSecret: true` (or clean remote auth declaration). |
+| **`M1` Source Provenance & Schema** | `20` | Official `$schema` (`+5`), clear description `>= 12` chars (`+3`), `websiteUrl` (`+4`), and auditable public source `repository.url` (`+8`; missing flags `NO_PUBLIC_SOURCE_REPO`). |
+| **`M2` Version Pinning & Artifact Integrity** | `20` | Explicit SemVer version (`+10`; non-SemVer `+6`), plus pinned package artifact with `fileSha256` digest (`+10`) or clean pinned remote (`+5`, flagging `NO_CRYPTOGRAPHIC_INTEGRITY_HASH`; unpinned `@latest` gets `0`). |
+| **`M3` Transport & SSRF Hygiene** | `20` | All `remotes[*].url` and URLs use public `https://` (`0` cleartext `http://`, `0` localhost/RFC1918/metadata IPs; any remote violation drops `M3` to `0` + `CRITICAL`). |
+| **`M4` Zero Poisoning / Bidi Signals** | `20` | Zero prompt-override directives, hidden `<system>`/`<important>`/`<tool_call>` tags, or Trojan-Source Unicode bidi characters (`0` + `CRITICAL` on match). |
+| **`M5` Auth Contract & Secret Hygiene** | `20` | Zero leaked API keys/tokens (`+10`, `0` + `CRITICAL` on leak), plus explicit remote `headers` auth contract or `isSecret: true` on sensitive `environmentVariables` (`+10`; undeclared remote auth gets `+4` flagging `UNDECLARED_REMOTE_AUTH_CONTRACT`). |
 
 ### Neutral Grade Mapping
-- **`Verified A+` (`95–100`, `0` critical signals):** Full schema, pinned version, clean public HTTPS transport, zero poisoning/secret signals.
-- **`Standard A` (`85–94`, `0` critical signals):** Clean security hygiene with minor metadata completeness opportunity (e.g., missing repository link or explicit schema field).
-- **`Standard B` (`70–84`, `0` critical signals):** Functional baseline; recommends adding explicit version pinning, repository provenance, or HTTPS transport hardening.
-- **`Advisory` (`< 70` or `>= 1` critical metadata signal):** Contains cleartext HTTP, localhost/internal URL, unpinned `@latest`, or flagged prose pattern in public registry metadata — maintainer can self-remediate for free and trigger instant re-scan.
+- **`Verified A+` (`95–100`, `0` critical signals):** Full verifiable source repository, cryptographic artifact hash/signature (`fileSha256` or `SLH-DSA`/`Ed25519`), explicit auth/secret contract, pinned SemVer, and clean public HTTPS transport.
+- **`Standard A` (`82–94`, `0` critical signals):** Clean HTTPS hygiene and strong provenance, with minor integrity or auth-contract metadata improvement available.
+- **`Standard B` (`65–81`, `0` critical signals):** Clean transport & zero poisoning, typically missing verifiable source repository (`NO_PUBLIC_SOURCE_REPO`) or explicit remote auth header contract (`UNDECLARED_REMOTE_AUTH_CONTRACT`).
+- **`Advisory` (`< 65` or `>= 1` critical metadata signal):** Cleartext HTTP, localhost/internal URL, leaked token, poisoning pattern, or multiple missing provenance controls — maintainer can self-remediate for free and trigger instant re-scan.
 - **`Unverified Metadata`:** Incomplete manifest fields preventing full static scoring.
 
 ---
