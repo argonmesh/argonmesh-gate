@@ -11,9 +11,64 @@ from . import __version__
 from .verifier import AuditReport, audit_agent_card_dict, probe_live_agent_card
 
 
+def _render_sarif(report: AuditReport) -> str:
+    """Render valid SARIF 2.1.0 JSON for GitHub Code Scanning / Security Tab."""
+    sev_to_level = {"CRITICAL": "error", "HIGH": "error", "MEDIUM": "warning", "INFO": "note"}
+    rules_by_id: dict[str, dict[str, object]] = {}
+    results: list[dict[str, object]] = []
+    uri = report.target.replace("\\", "/")
+
+    for f in report.findings:
+        level = sev_to_level.get(f.severity.upper(), "warning")
+        if f.code not in rules_by_id:
+            rules_by_id[f.code] = {
+                "id": f.code,
+                "name": f.code,
+                "shortDescription": {"text": f"{f.severity}: {f.code}"},
+                "helpUri": "https://github.com/argonmesh/argonmesh-gate/blob/main/RUBRIC.md",
+                "defaultConfiguration": {"level": level},
+            }
+        results.append(
+            {
+                "ruleId": f.code,
+                "level": level,
+                "message": {"text": f"[{f.severity}] ({f.field}) {f.message}"},
+                "locations": [
+                    {
+                        "physicalLocation": {
+                            "artifactLocation": {"uri": uri},
+                            "region": {"startLine": 1},
+                        }
+                    }
+                ],
+            }
+        )
+
+    sarif_doc = {
+        "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+        "version": "2.1.0",
+        "runs": [
+            {
+                "tool": {
+                    "driver": {
+                        "name": "ArgonMesh Gate",
+                        "version": __version__,
+                        "informationUri": "https://argonmesh.com",
+                        "rules": list(rules_by_id.values()),
+                    }
+                },
+                "results": results,
+            }
+        ],
+    }
+    return json.dumps(sarif_doc, indent=2)
+
+
 def _render_report(report: AuditReport, fmt: str) -> str:
     if fmt == "json":
         return json.dumps(report.to_dict(), indent=2)
+    if fmt == "sarif":
+        return _render_sarif(report)
     if fmt == "markdown":
         lines = [
             report.to_markdown_badge(),
@@ -57,14 +112,16 @@ def main(argv: list[str] | None = None) -> int:
     p_audit.add_argument("--jwks", help="Optional path to local jwks.json for cryptographic signature verification")
     p_audit.add_argument("--strict-v1", action="store_true", help="Enforce signed A2A v1.0.1 provider/domain parity")
     p_audit.add_argument("--min-iq", type=int, default=0, help="Minimum required IQ score (0..150) to exit 0")
-    p_audit.add_argument("--format", choices=("text", "json", "markdown"), default="text")
+    p_audit.add_argument("--format", choices=("text", "json", "markdown", "sarif"), default="text")
+    p_audit.add_argument("--sarif-file", default="", help="Optional path to write SARIF 2.1.0 output for GitHub Code Scanning")
 
     p_probe = sub.add_parser("probe", help="Live public-HTTPS SSRF-confined probe of a deployed AgentCard")
     p_probe.add_argument("target", help="Domain or HTTPS URL (e.g. argonmesh.com)")
     p_probe.add_argument("--strict-v1", action="store_true", default=True)
     p_probe.add_argument("--no-strict-v1", dest="strict_v1", action="store_false")
     p_probe.add_argument("--min-iq", type=int, default=0, help="Minimum required IQ score (0..150) to exit 0")
-    p_probe.add_argument("--format", choices=("text", "json", "markdown"), default="text")
+    p_probe.add_argument("--format", choices=("text", "json", "markdown", "sarif"), default="text")
+    p_probe.add_argument("--sarif-file", default="", help="Optional path to write SARIF 2.1.0 output for GitHub Code Scanning")
 
     args = parser.parse_args(argv)
 
@@ -99,6 +156,11 @@ def main(argv: list[str] | None = None) -> int:
         )
         report.passed = False
         report.tier = "Non-Conformant / Blocked"
+
+    if getattr(args, "sarif_file", ""):
+        sarif_path = pathlib.Path(args.sarif_file)
+        sarif_path.parent.mkdir(parents=True, exist_ok=True)
+        sarif_path.write_text(_render_sarif(report) + "\n", encoding="utf-8")
 
     print(_render_report(report, args.format))
     return 0 if report.passed else 1

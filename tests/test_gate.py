@@ -257,10 +257,40 @@ def test_cli_min_iq_threshold_enforced(tmp_path: pathlib.Path, capsys):
     rc_pass = cli_main(["audit", str(card_file), "--jwks", str(jwks_file), "--strict-v1", "--min-iq", "120", "--format", "text"])
     out_pass = capsys.readouterr().out
     assert rc_pass == 0
-    assert "v1.1.2" in out_pass
+    assert "v1.2.0" in out_pass
 
     rc_fail = cli_main(["audit", str(card_file), "--jwks", str(jwks_file), "--strict-v1", "--min-iq", "145", "--format", "json"])
     out_fail = json.loads(capsys.readouterr().out)
     assert rc_fail == 1
     assert out_fail["passed"] is False
     assert any(f["code"] == "IQ_BELOW_MIN_THRESHOLD" for f in out_fail["findings"])
+
+
+def test_cli_sarif_2_1_0_output_valid(tmp_path: pathlib.Path, capsys):
+    card, jwks = _build_signed_ed25519_card()
+    card["signatures"][0]["signature"] = _b64url(b"\x11" * 64)  # forged -> CRITICAL
+    card_file = tmp_path / "agent-card.json"
+    jwks_file = tmp_path / "jwks.json"
+    sarif_file = tmp_path / "results.sarif"
+    card_file.write_text(json.dumps(card), encoding="utf-8")
+    jwks_file.write_text(json.dumps(jwks), encoding="utf-8")
+
+    rc = cli_main([
+        "audit",
+        str(card_file),
+        "--jwks",
+        str(jwks_file),
+        "--strict-v1",
+        "--format",
+        "sarif",
+        "--sarif-file",
+        str(sarif_file),
+    ])
+    assert rc == 1
+    stdout_sarif = json.loads(capsys.readouterr().out)
+    file_sarif = json.loads(sarif_file.read_text(encoding="utf-8"))
+    assert stdout_sarif == file_sarif
+    assert file_sarif["version"] == "2.1.0"
+    run = file_sarif["runs"][0]
+    assert run["tool"]["driver"]["name"] == "ArgonMesh Gate"
+    assert any(r["ruleId"] == "JWS_ED25519_SIGNATURE_INVALID" and r["level"] == "error" for r in run["results"])

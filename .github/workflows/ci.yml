@@ -1,4 +1,4 @@
-name: ArgonMesh Gate CI
+name: CI & Self-Audit Gate
 
 on:
   push:
@@ -7,21 +7,39 @@ on:
 
 permissions:
   contents: read
+  security-events: write
 
 jobs:
-  verify:
+  test:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        python-version: ["3.11", "3.12"]
+        python-version: ["3.10", "3.12"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install pytest
-        run: python -m pip install --quiet pytest
-      - name: Run deterministic unit tests
+        run: python -m pip install --upgrade pip pytest
+      - name: Run zero-dependency cryptographic & adversarial test suite
         env:
           PYTHONDONTWRITEBYTECODE: "1"
         run: python -B -m pytest -q
+
+  live-self-audit:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Verify live argonmesh.com Hybrid PQC AgentCard (SARIF)
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: python -B -m argonmesh_gate probe https://argonmesh.com/.well-known/agent-card.json --strict-v1 --min-iq 145 --sarif-file argonmesh-gate.sarif
+      - uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: argonmesh-gate.sarif

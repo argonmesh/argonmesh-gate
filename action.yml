@@ -22,9 +22,13 @@ inputs:
     required: false
     default: "0"
   format:
-    description: "Output format: text, json, or markdown"
+    description: "Output format: text, json, markdown, or sarif"
     required: false
     default: "text"
+  sarif-file:
+    description: "Optional file path to write SARIF 2.1.0 report for GitHub Security Tab"
+    required: false
+    default: ""
 
 runs:
   using: "composite"
@@ -37,6 +41,7 @@ runs:
         INPUT_STRICT: ${{ inputs.strict-v1 }}
         INPUT_MIN_IQ: ${{ inputs.min-iq }}
         INPUT_FORMAT: ${{ inputs.format }}
+        INPUT_SARIF_FILE: ${{ inputs.sarif-file }}
         PYTHONPATH: ${{ github.action_path }}
         PYTHONDONTWRITEBYTECODE: "1"
       run: |
@@ -60,5 +65,8 @@ runs:
         fi
         if [[ -n "$INPUT_MIN_IQ" && "$INPUT_MIN_IQ" != "0" ]]; then
           ARGS+=("--min-iq" "$INPUT_MIN_IQ")
+        fi
+        if [[ -n "$INPUT_SARIF_FILE" ]]; then
+          ARGS+=("--sarif-file" "$INPUT_SARIF_FILE")
         fi
         python3 -B -m argonmesh_gate "$MODE" "$INPUT_TARGET" "${ARGS[@]}" --format "$INPUT_FORMAT"

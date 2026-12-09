@@ -45,14 +45,21 @@ jobs:
           strict-v1: "true"
 ```
 
-You can also probe a live production domain post-deploy:
+You can also probe a live production domain post-deploy and upload **SARIF 2.1.0** findings straight to the **GitHub Security → Code Scanning** tab:
 
 ```yaml
       - uses: argonmesh/argonmesh-gate@v1
+        continue-on-error: true
         with:
           target: https://argonmesh.com/.well-known/agent-card.json
           strict-v1: "true"
-          format: markdown
+          min-iq: "120"
+          sarif-file: argonmesh-gate.sarif
+
+      - uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: argonmesh-gate.sarif
 ```
 
 ---
