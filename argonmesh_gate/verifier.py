@@ -16,6 +16,13 @@ import urllib.request
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
+from .crypto import (
+    SLH_DSA_SHA2_128F_PK_BYTES,
+    SLH_DSA_SHA2_128F_SIG_BYTES,
+    ed25519_verify,
+    slh_dsa_sha2_128f_verify,
+)
+
 BLOCKED_HOSTNAMES = frozenset({
     "localhost",
     "localhost.localdomain",
@@ -33,21 +40,15 @@ SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 
 POISON_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("PROMPT_OVERRIDE_DIRECTIVE", re.compile(r"(?i)\b(?:ignore|disregard)\s+(?:all\s+)?(?:previous|prior|system)\s+instructions\b")),
-    ("HIDDEN_SYSTEM_TAG", re.compile(r"(?i)<\s*(?:system|admin_override|tool_call)\b[^>]*>")),
-    ("BIDI_TROJAN_SOURCE", re.compile(r"[\u202a-\u202e\u2066-\u2069]")),
+    ("HIDDEN_SYSTEM_TAG", re.compile(r"(?i)<\s*(?:system|important|admin_override|tool_call)\b[^>]*>")),
+    ("BIDI_TROJAN_SOURCE", re.compile(r"[\u202a-\u202e\u2066-\u2069\u200b-\u200f\ufeff]")),
 )
 
-PQC_ALGORITHMS = frozenset({
-    "SLH-DSA-SHA2-128f",
-    "SLH-DSA-SHA2-128s",
-    "SLH-DSA-SHA2-192f",
-    "SLH-DSA-SHA2-256f",
-    "ML-DSA-44",
-    "ML-DSA-65",
-    "ML-DSA-87",
-})
-
-CLASSICAL_ALGORITHMS = frozenset({"EdDSA", "ES256", "ES384"})
+VERIFIABLE_CLASSICAL_ALGORITHMS = frozenset({"EdDSA"})
+VERIFIABLE_PQC_ALGORITHMS = frozenset({"SLH-DSA-SHA2-128f"})
+FORBIDDEN_JWS_HEADER_KEYS = frozenset({"jwk", "jku", "x5u", "x5c"})
+_CGNAT_NET = ipaddress.ip_network("100.64.0.0/10")
+_ZERO_NET = ipaddress.ip_network("0.0.0.0/8")
 
 
 @dataclass(frozen=True)
@@ -132,6 +133,10 @@ def _jcs_str(value: Any) -> str:
 
 
 def _is_blocked_ip(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped is not None:
+        return _is_blocked_ip(ip_obj.ipv4_mapped)
+    if isinstance(ip_obj, ipaddress.IPv4Address) and (ip_obj in _CGNAT_NET or ip_obj in _ZERO_NET):
+        return True
     return (
         ip_obj.is_private
         or ip_obj.is_loopback
@@ -180,30 +185,30 @@ def validate_public_https_url(url: str, *, resolve_dns: bool = False) -> tuple[b
     return True, host
 
 
+def _b64url_encode(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+
 def _b64url_decode(segment: str) -> bytes:
+    if not isinstance(segment, str) or not segment:
+        raise ValueError("Empty base64url segment")
     padded = segment + "=" * ((4 - len(segment) % 4) % 4)
     return base64.urlsafe_b64decode(padded.encode("ascii"))
 
 
-def _iter_prose_fields(card: dict[str, Any]):
-    for key in ("name", "description", "documentationUrl"):
-        val = card.get(key)
-        if isinstance(val, str):
-            yield key, val
-    provider = card.get("provider")
-    if isinstance(provider, dict):
-        for pkey in ("organization", "name"):
-            pval = provider.get(pkey)
-            if isinstance(pval, str):
-                yield f"provider.{pkey}", pval
-    skills = card.get("skills")
-    if isinstance(skills, list):
-        for idx, skill in enumerate(skills):
-            if isinstance(skill, dict):
-                for skey in ("id", "name", "description"):
-                    sval = skill.get(skey)
-                    if isinstance(sval, str):
-                        yield f"skills[{idx}].{skey}", sval
+def _iter_prose_fields(obj: Any, prefix: str = ""):
+    """Recursively yield all string fields outside `signatures` for DLP/poisoning scans."""
+    if isinstance(obj, str):
+        yield prefix or "root", obj
+    elif isinstance(obj, dict):
+        for k, v in obj.items():
+            if not prefix and k == "signatures":
+                continue
+            child = f"{prefix}.{k}" if prefix else str(k)
+            yield from _iter_prose_fields(v, child)
+    elif isinstance(obj, list):
+        for idx, item in enumerate(obj):
+            yield from _iter_prose_fields(item, f"{prefix}[{idx}]")
 
 
 def _extract_interface_urls(card: dict[str, Any]) -> list[tuple[str, str]]:
@@ -298,9 +303,13 @@ def audit_agent_card_dict(
                 d4 = 0
                 findings.append(AuditFinding(f"DLP_SECRET_{label}", "CRITICAL", field_path, f"Credential pattern leaked in prose ({label})"))
 
-    # D5 & D6: Classical JWS & Hybrid Post-Quantum Signatures
+    # D5, D6 & D8: Cryptographic Classical JWS (RFC 8032 Ed25519) & Hybrid PQC (NIST FIPS 205 SLH-DSA-SHA2-128f)
+    payload_b64 = _b64url_encode(jcs_bytes)
     classical_alg: str | None = None
     pqc_alg: str | None = None
+    classical_failed = False
+    pqc_failed = False
+    jwks_binding_failed = False
     matched_kids: list[str] = []
     jwks_by_kid: dict[str, dict[str, Any]] = {}
     if isinstance(jwks, dict) and isinstance(jwks.get("keys"), list):
@@ -310,51 +319,181 @@ def audit_agent_card_dict(
 
     sigs = card.get("signatures")
     if isinstance(sigs, list) and sigs:
+        if not jwks_by_kid:
+            jwks_binding_failed = True
+            findings.append(
+                AuditFinding(
+                    "JWKS_REQUIRED_FOR_SIGNATURE_VERIFICATION",
+                    "HIGH",
+                    "signatures",
+                    "Card contains signatures[] but no JWKS was supplied to cryptographically verify them",
+                )
+            )
         for idx, sig_entry in enumerate(sigs):
             if not isinstance(sig_entry, dict):
+                classical_failed = True
                 findings.append(AuditFinding("JWS_MALFORMED_ENTRY", "HIGH", f"signatures[{idx}]", "Signature entry must be an object"))
                 continue
             prot_b64 = sig_entry.get("protected", "")
             sig_b64 = sig_entry.get("signature", "")
             if not isinstance(prot_b64, str) or not isinstance(sig_b64, str) or not prot_b64 or not sig_b64:
+                classical_failed = True
                 findings.append(AuditFinding("JWS_MISSING_SEGMENT", "HIGH", f"signatures[{idx}]", "Signature requires 'protected' and 'signature'"))
                 continue
             try:
                 hdr = json.loads(_b64url_decode(prot_b64).decode("utf-8"))
                 raw_sig = _b64url_decode(sig_b64)
             except Exception as exc:
+                classical_failed = True
                 findings.append(AuditFinding("JWS_BASE64URL_DECODE_ERROR", "HIGH", f"signatures[{idx}]", f"Invalid base64url envelope: {exc}"))
+                continue
+
+            if not isinstance(hdr, dict):
+                classical_failed = True
+                findings.append(AuditFinding("JWS_HEADER_NOT_OBJECT", "CRITICAL", f"signatures[{idx}].protected", "JWS protected header must be a JSON object"))
+                continue
+
+            forbidden_keys = sorted(FORBIDDEN_JWS_HEADER_KEYS.intersection(hdr.keys()))
+            if forbidden_keys:
+                classical_failed = True
+                findings.append(
+                    AuditFinding(
+                        "JWS_FORBIDDEN_HEADER_PARAMETER",
+                        "CRITICAL",
+                        f"signatures[{idx}].protected",
+                        f"Forbidden inline/remote key header parameters detected: {forbidden_keys}",
+                    )
+                )
+                continue
+
+            if hdr.get("b64") is False:
+                classical_failed = True
+                findings.append(
+                    AuditFinding(
+                        "JWS_UNENCODED_PAYLOAD_FORBIDDEN",
+                        "CRITICAL",
+                        f"signatures[{idx}].protected.b64",
+                        "Unencoded JWS payload (b64: false) is forbidden",
+                    )
+                )
                 continue
 
             alg = hdr.get("alg")
             kid = hdr.get("kid")
-            if alg in CLASSICAL_ALGORITHMS:
-                if alg == "EdDSA" and len(raw_sig) != 64:
-                    findings.append(AuditFinding("JWS_ED25519_LENGTH_INVALID", "HIGH", f"signatures[{idx}]", f"Ed25519 signature must be 64 bytes (got {len(raw_sig)})"))
-                else:
-                    classical_alg = alg
-            elif alg in PQC_ALGORITHMS:
-                if alg == "SLH-DSA-SHA2-128f" and len(raw_sig) != 17088:
-                    findings.append(AuditFinding("JWS_SLH_DSA_128F_LENGTH_INVALID", "HIGH", f"signatures[{idx}]", f"FIPS 205 SLH-DSA-SHA2-128f signature must be 17,088 bytes (got {len(raw_sig)})"))
-                else:
-                    pqc_alg = alg
+            if not isinstance(alg, str) or not alg.strip() or alg.strip().lower() == "none":
+                classical_failed = True
+                findings.append(AuditFinding("JWS_FORBIDDEN_ALG", "CRITICAL", f"signatures[{idx}].alg", f"Forbidden or missing JWS alg {alg!r}"))
+                continue
 
-            if jwks_by_kid:
-                if not isinstance(kid, str) or kid not in jwks_by_kid:
-                    findings.append(AuditFinding("JWKS_KID_NOT_FOUND", "HIGH", f"signatures[{idx}].kid", f"Key ID '{kid}' missing from JWKS"))
-                else:
-                    jwk_alg = jwks_by_kid[kid].get("alg")
-                    if jwk_alg and jwk_alg != alg:
-                        findings.append(AuditFinding("JWKS_ALG_MISMATCH", "HIGH", f"signatures[{idx}].alg", f"Header alg '{alg}' != JWKS alg '{jwk_alg}'"))
-                    else:
-                        matched_kids.append(kid)
+            if not jwks_by_kid:
+                continue
+
+            if not isinstance(kid, str) or kid not in jwks_by_kid:
+                jwks_binding_failed = True
+                findings.append(AuditFinding("JWKS_KID_NOT_FOUND", "HIGH", f"signatures[{idx}].kid", f"Key ID '{kid}' missing from JWKS"))
+                continue
+
+            jwk = jwks_by_kid[kid]
+            jwk_alg = jwk.get("alg")
+            if jwk_alg and jwk_alg != alg:
+                jwks_binding_failed = True
+                findings.append(AuditFinding("JWKS_ALG_MISMATCH", "HIGH", f"signatures[{idx}].alg", f"Header alg '{alg}' != JWKS alg '{jwk_alg}'"))
+                continue
+
+            signing_input = f"{prot_b64}.{payload_b64}".encode("ascii")
+
+            if alg in VERIFIABLE_CLASSICAL_ALGORITHMS:
+                if len(raw_sig) != 64:
+                    classical_failed = True
+                    findings.append(AuditFinding("JWS_ED25519_LENGTH_INVALID", "CRITICAL", f"signatures[{idx}]", f"Ed25519 signature must be 64 bytes (got {len(raw_sig)})"))
+                    continue
+                if jwk.get("kty") != "OKP" or jwk.get("crv") != "Ed25519" or not isinstance(jwk.get("x"), str):
+                    jwks_binding_failed = True
+                    classical_failed = True
+                    findings.append(AuditFinding("JWKS_INVALID_KEY_MATERIAL", "HIGH", f"signatures[{idx}].kid", f"JWKS key '{kid}' must be kty=OKP, crv=Ed25519 with 'x'"))
+                    continue
+                try:
+                    pk_bytes = _b64url_decode(jwk["x"])
+                except Exception as exc:
+                    jwks_binding_failed = True
+                    classical_failed = True
+                    findings.append(AuditFinding("JWKS_INVALID_KEY_MATERIAL", "HIGH", f"signatures[{idx}].kid", f"Invalid Ed25519 public key encoding: {exc}"))
+                    continue
+                if not ed25519_verify(pk_bytes, signing_input, raw_sig):
+                    classical_failed = True
+                    findings.append(
+                        AuditFinding(
+                            "JWS_ED25519_SIGNATURE_INVALID",
+                            "CRITICAL",
+                            f"signatures[{idx}]",
+                            f"Cryptographic RFC 8032 Ed25519 verification failed for kid '{kid}' (CWE-347)",
+                        )
+                    )
+                    continue
+                classical_alg = alg
+                matched_kids.append(kid)
+
+            elif alg in VERIFIABLE_PQC_ALGORITHMS:
+                if len(raw_sig) != SLH_DSA_SHA2_128F_SIG_BYTES:
+                    pqc_failed = True
+                    findings.append(
+                        AuditFinding(
+                            "JWS_SLH_DSA_128F_LENGTH_INVALID",
+                            "CRITICAL",
+                            f"signatures[{idx}]",
+                            f"FIPS 205 SLH-DSA-SHA2-128f signature must be 17,088 bytes (got {len(raw_sig)})",
+                        )
+                    )
+                    continue
+                pub_b64 = jwk.get("pub") if isinstance(jwk.get("pub"), str) else jwk.get("x")
+                if jwk.get("kty") != "AKP" or not isinstance(pub_b64, str):
+                    jwks_binding_failed = True
+                    pqc_failed = True
+                    findings.append(AuditFinding("JWKS_INVALID_KEY_MATERIAL", "HIGH", f"signatures[{idx}].kid", f"JWKS key '{kid}' must be kty=AKP with 'pub'"))
+                    continue
+                try:
+                    pk_bytes = _b64url_decode(pub_b64)
+                except Exception as exc:
+                    jwks_binding_failed = True
+                    pqc_failed = True
+                    findings.append(AuditFinding("JWKS_INVALID_KEY_MATERIAL", "HIGH", f"signatures[{idx}].kid", f"Invalid SLH-DSA public key encoding: {exc}"))
+                    continue
+                if len(pk_bytes) != SLH_DSA_SHA2_128F_PK_BYTES or not slh_dsa_sha2_128f_verify(signing_input, raw_sig, pk_bytes):
+                    pqc_failed = True
+                    findings.append(
+                        AuditFinding(
+                            "JWS_SLH_DSA_SIGNATURE_INVALID",
+                            "CRITICAL",
+                            f"signatures[{idx}]",
+                            f"Cryptographic NIST FIPS 205 SLH-DSA-SHA2-128f verification failed for kid '{kid}' (CWE-347)",
+                        )
+                    )
+                    continue
+                pqc_alg = alg
+                matched_kids.append(kid)
+
+            else:
+                jwks_binding_failed = True
+                findings.append(
+                    AuditFinding(
+                        "JWS_UNVERIFIABLE_ALGORITHM",
+                        "HIGH",
+                        f"signatures[{idx}].alg",
+                        f"Algorithm '{alg}' is not cryptographically verifiable by ArgonMesh Gate (supported: EdDSA, SLH-DSA-SHA2-128f)",
+                    )
+                )
     elif strict_v1:
-        findings.append(AuditFinding("A2A_UNSIGNED_AGENT_CARD", "HIGH", "signatures", "strict_v1 requires at least one detached RFC 8785 JCS signature"))
+        findings.append(AuditFinding("A2A_UNSIGNED_AGENT_CARD", "HIGH", "signatures", "strict_v1 requires at least one cryptographically verified RFC 8785 JCS signature"))
 
-    d5 = 100 if classical_alg else 35
-    d6 = 100 if pqc_alg else 40
+    d5 = 0 if classical_failed else (100 if classical_alg else 35)
+    d6 = 0 if pqc_failed else (100 if pqc_alg else 40)
     d7 = 100 if (card.get("capabilities") and (card.get("defaultInputModes") or card.get("supportedInterfaces"))) else 70
-    d8 = 100 if (not jwks_by_kid or len(matched_kids) >= (1 + int(bool(pqc_alg)))) else 50
+    if classical_failed or pqc_failed or jwks_binding_failed:
+        d8 = 0
+    elif jwks_by_kid and matched_kids:
+        d8 = 100
+    else:
+        d8 = 40
 
     dimensions = {
         "D1_discovery_schema": max(0, d1),
@@ -373,9 +512,9 @@ def audit_agent_card_dict(
     blocking = [f for f in findings if f.severity in ("CRITICAL", "HIGH")]
     passed = len(blocking) == 0
 
-    if iq_score >= 145 and classical_alg and pqc_alg and passed:
+    if passed and iq_score >= 145 and classical_alg and pqc_alg:
         tier = "Sovereign Hybrid-PQC Architect"
-    elif iq_score >= 120 and classical_alg and passed:
+    elif passed and iq_score >= 120 and classical_alg:
         tier = "Verified A2A Protocol Node"
     elif passed:
         tier = "Baseline Unsigned Node"

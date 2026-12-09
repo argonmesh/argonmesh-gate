@@ -24,10 +24,10 @@ Implemented verbatim in [`argonmesh_gate/verifier.py`](argonmesh_gate/verifier.p
 | **`D2` Public HTTPS & SSRF Confinement** | `100` | `-35` if no `supportedInterfaces`/`url`; `0` (`CRITICAL`) on cleartext `http://`, `localhost`, RFC1918/link-local/metadata IP (`169.254.169.254`), or embedded credentials; `-50` on insecure `provider.url`; `-30` under `strict_v1` if `provider.url` host does not match interface hosts. |
 | **`D3` Tool-Poisoning & Trojan Source** | `100` | `0` (`CRITICAL`) if prose fields match prompt-override directives, hidden `<system>`/`<tool_call>` tags, or Unicode bidi controls (`U+202A..U+202E`, `U+2066..U+2069`). |
 | **`D4` Secret Leak DLP** | `100` | `0` (`CRITICAL`) if prose fields expose live credential patterns (`sk-`, `ghp_`, `AKIA`, PEM private keys). Detached base64url JWS blobs are excluded to avoid false positives. |
-| **`D5` Classical RFC 8785 JCS Signature** | `100` / `35` | `100` when valid detached `EdDSA` (exact 64-byte Ed25519) or `ES256`/`ES384` signature is present; `35` when unsigned (`HIGH` finding under `strict_v1`). |
-| **`D6` Post-Quantum Hybrid Attestation** | `100` / `40` | `100` when valid NIST FIPS 205/204 PQC envelope (`SLH-DSA-SHA2-128f` exact 17,088 bytes, or `ML-DSA`) is present; `40` otherwise. |
+| **`D5` Classical RFC 8785 JCS Signature** | `100` / `35` / `0` | `100` ONLY when detached `EdDSA` (`Ed25519`) passes full cryptographic RFC 8032 verification against JWKS (`OKP`/`Ed25519`); `35` when unsigned (`HIGH` finding under `strict_v1`); `0` (`CRITICAL`, `CWE-347` fail-closed) on forged/invalid signature, `alg: none`, or inline `jwk`/`jku`/`x5u`/`x5c` header injection. |
+| **`D6` Post-Quantum Hybrid Attestation** | `100` / `40` / `0` | `100` ONLY when NIST FIPS 205 `SLH-DSA-SHA2-128f` (17,088-byte signature) passes full cryptographic verification against JWKS (`AKP`); `40` when absent; `0` (`CRITICAL`) on forged/invalid PQC signature. |
 | **`D7` Protocol Capabilities** | `100` / `70` | `100` when `capabilities` and (`defaultInputModes` or `supportedInterfaces`) are declared; `70` otherwise. |
-| **`D8` JWKS Key-ID Cross-Binding** | `100` / `50` | `100` when every signature `kid` + `alg` matches `/.well-known/jwks.json` (or no JWKS supplied); `50` on mismatch. |
+| **`D8` JWKS Key-ID Cross-Binding** | `100` / `40` / `0` | `100` ONLY when JWKS is supplied and every verified signature binds cleanly to a valid `kid` + `alg` in JWKS; `40` if unsigned without JWKS; `0` (`HIGH`/`CRITICAL`) if `signatures[]` is present without JWKS or any signature fails verification. |
 
 - **Composite Formula:** `iq_score = min(150, max(0, round((sum(D1..D8) / 8) * 1.5)))`
 - **Pass Condition:** `0` findings with severity `CRITICAL` or `HIGH`.
