@@ -7,6 +7,7 @@ import json
 import pathlib
 import sys
 
+from . import __version__
 from .verifier import AuditReport, audit_agent_card_dict, probe_live_agent_card
 
 
@@ -30,7 +31,7 @@ def _render_report(report: AuditReport, fmt: str) -> str:
 
     status_tag = "PASS" if report.passed else "FAIL"
     lines = [
-        f"[ArgonMesh Gate v1.0.0] {status_tag} | IQ {report.iq_score}/150 | {report.tier}",
+        f"[ArgonMesh Gate v{__version__}] {status_tag} | IQ {report.iq_score}/150 | {report.tier}",
         f"  Target     : {report.target}",
         f"  JCS SHA256 : {report.jcs_sha256}",
         f"  Signatures : classical={report.classical_alg or 'none'} | pqc={report.pqc_alg or 'none'} | jwks_kids={report.jwks_kids_matched}",
@@ -53,14 +54,16 @@ def main(argv: list[str] | None = None) -> int:
 
     p_audit = sub.add_parser("audit", help="Offline clean-room audit of a local agent-card.json file")
     p_audit.add_argument("path", help="Path to local agent-card.json")
-    p_audit.add_argument("--jwks", help="Optional path to local jwks.json for kid binding verification")
+    p_audit.add_argument("--jwks", help="Optional path to local jwks.json for cryptographic signature verification")
     p_audit.add_argument("--strict-v1", action="store_true", help="Enforce signed A2A v1.0.1 provider/domain parity")
+    p_audit.add_argument("--min-iq", type=int, default=0, help="Minimum required IQ score (0..150) to exit 0")
     p_audit.add_argument("--format", choices=("text", "json", "markdown"), default="text")
 
     p_probe = sub.add_parser("probe", help="Live public-HTTPS SSRF-confined probe of a deployed AgentCard")
     p_probe.add_argument("target", help="Domain or HTTPS URL (e.g. argonmesh.com)")
     p_probe.add_argument("--strict-v1", action="store_true", default=True)
     p_probe.add_argument("--no-strict-v1", dest="strict_v1", action="store_false")
+    p_probe.add_argument("--min-iq", type=int, default=0, help="Minimum required IQ score (0..150) to exit 0")
     p_probe.add_argument("--format", choices=("text", "json", "markdown"), default="text")
 
     args = parser.parse_args(argv)
@@ -81,6 +84,21 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as exc:
         print(f"[ArgonMesh Gate] ERROR: {exc}", file=sys.stderr)
         return 2
+
+    min_iq = max(0, min(150, int(args.min_iq)))
+    if min_iq > 0 and report.iq_score < min_iq:
+        from .verifier import AuditFinding
+
+        report.findings.append(
+            AuditFinding(
+                "IQ_BELOW_MIN_THRESHOLD",
+                "HIGH",
+                "iq_score",
+                f"IQ {report.iq_score}/150 is below required --min-iq {min_iq}",
+            )
+        )
+        report.passed = False
+        report.tier = "Non-Conformant / Blocked"
 
     print(_render_report(report, args.format))
     return 0 if report.passed else 1

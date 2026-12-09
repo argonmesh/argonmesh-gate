@@ -244,3 +244,23 @@ def test_cli_offline_audit_exit_zero_and_forged_exit_one(tmp_path: pathlib.Path,
     out_bad = json.loads(capsys.readouterr().out)
     assert out_bad["passed"] is False
     assert out_bad["tier"] == "Non-Conformant / Blocked"
+
+
+def test_cli_min_iq_threshold_enforced(tmp_path: pathlib.Path, capsys):
+    card, jwks = _build_signed_ed25519_card()
+    card_file = tmp_path / "agent-card.json"
+    jwks_file = tmp_path / "jwks.json"
+    card_file.write_text(json.dumps(card), encoding="utf-8")
+    jwks_file.write_text(json.dumps(jwks), encoding="utf-8")
+
+    # Ed25519-only card scores IQ 139 -> passes --min-iq 120, fails --min-iq 145
+    rc_pass = cli_main(["audit", str(card_file), "--jwks", str(jwks_file), "--strict-v1", "--min-iq", "120", "--format", "text"])
+    out_pass = capsys.readouterr().out
+    assert rc_pass == 0
+    assert "v1.1.1" in out_pass
+
+    rc_fail = cli_main(["audit", str(card_file), "--jwks", str(jwks_file), "--strict-v1", "--min-iq", "145", "--format", "json"])
+    out_fail = json.loads(capsys.readouterr().out)
+    assert rc_fail == 1
+    assert out_fail["passed"] is False
+    assert any(f["code"] == "IQ_BELOW_MIN_THRESHOLD" for f in out_fail["findings"])

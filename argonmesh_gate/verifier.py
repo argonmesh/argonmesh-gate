@@ -562,7 +562,11 @@ def _safe_https_get_json(url: str, timeout: float = 15.0) -> dict[str, Any]:
         method="GET",
     )
     with opener.open(req, timeout=timeout) as resp:
-        raw = resp.read(1_048_576)
+        if getattr(resp, "status", 200) != 200:
+            raise ValueError(f"Expected HTTP 200 for '{url}', got {resp.status}")
+        raw = resp.read(1_048_577)
+    if len(raw) > 1_048_576:
+        raise ValueError(f"Response from '{url}' exceeds 1 MiB safety limit")
     return json.loads(raw.decode("utf-8"))
 
 
