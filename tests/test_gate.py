@@ -257,7 +257,7 @@ def test_cli_min_iq_threshold_enforced(tmp_path: pathlib.Path, capsys):
     rc_pass = cli_main(["audit", str(card_file), "--jwks", str(jwks_file), "--strict-v1", "--min-iq", "120", "--format", "text"])
     out_pass = capsys.readouterr().out
     assert rc_pass == 0
-    assert "v1.1.1" in out_pass
+    assert "v1.1.2" in out_pass
 
     rc_fail = cli_main(["audit", str(card_file), "--jwks", str(jwks_file), "--strict-v1", "--min-iq", "145", "--format", "json"])
     out_fail = json.loads(capsys.readouterr().out)

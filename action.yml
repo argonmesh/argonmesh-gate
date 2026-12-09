@@ -1,5 +1,5 @@
 name: "ArgonMesh Gate — A2A & Hybrid PQC Conformance"
-description: "Zero-dependency CI gate auditing A2A v1.0.1 AgentCards for RFC 8785 JCS signatures (Ed25519 + SLH-DSA-SHA2-128f), SSRF confinement, and DLP."
+description: "Zero-dependency CI gate verifying A2A AgentCards (Ed25519 + SLH-DSA-SHA2-128f JWS), SSRF confinement, and DLP."
 author: "ArgonMesh (https://argonmesh.com)"
 branding:
   icon: "shield"
