@@ -1,4 +1,4 @@
-# ArgonMesh Open Deterministic Rubric (`v1.0.0`)
+# ArgonMesh Open Deterministic Rubric (`v2.0.0`)
 
 > **Zero Black-Box Scoring · Zero Pay-to-Grade · 100% Locally Reproducible**  
 > Every grade displayed on [https://argonmesh.com/index/](https://argonmesh.com/index/) and [https://argonmesh.com/exchange/](https://argonmesh.com/exchange/) is computed strictly from public read-only metadata using the open rules below. Running `argonmesh-gate` locally produces the exact same score.
@@ -51,11 +51,11 @@ Used by the passive Official Anthropic MCP Registry Index scanner (`registry.mod
 | **`M4` Zero Poisoning / Bidi Signals** | `20` | Zero prompt-override directives, hidden `<system>`/`<important>`/`<tool_call>` tags, or Trojan-Source Unicode bidi characters (`0` + `CRITICAL` on match). |
 | **`M5` Auth Contract & Secret Hygiene** | `20` | Zero leaked API keys/tokens (`+10`, `0` + `CRITICAL` on leak), plus explicit remote `headers` auth contract or `isSecret: true` on sensitive `environmentVariables` (`+10`; undeclared remote auth gets `+4` flagging `UNDECLARED_REMOTE_AUTH_CONTRACT`). |
 
-### Neutral Grade Mapping
-- **`Verified A+` (`95–100`, `0` critical signals):** Full verifiable source repository, cryptographic artifact hash/signature (`fileSha256` or `SLH-DSA`/`Ed25519`), explicit auth/secret contract, pinned SemVer, and clean public HTTPS transport.
-- **`Standard A` (`82–94`, `0` critical signals):** Clean HTTPS hygiene and strong provenance, with minor integrity or auth-contract metadata improvement available.
-- **`Standard B` (`65–81`, `0` critical signals):** Clean transport & zero poisoning, typically missing verifiable source repository (`NO_PUBLIC_SOURCE_REPO`) or explicit remote auth header contract (`UNDECLARED_REMOTE_AUTH_CONTRACT`).
-- **`Advisory` (`< 65` or `>= 1` critical metadata signal):** Cleartext HTTP, localhost/internal URL, leaked token, poisoning pattern, or multiple missing provenance controls — maintainer can self-remediate for free and trigger instant re-scan.
+### Neutral Grade Mapping (`v2.0.0` — Tightened Supply-Chain Thresholds)
+- **`Verified A+` (`95–100`, `0` critical signals, cryptographic integrity REQUIRED):** Full verifiable source repository, actual cryptographic artifact digest or signature (`fileSha256`, `Ed25519`, or `SLH-DSA-SHA2-128f`), explicit auth/secret contract, pinned SemVer, and clean public HTTPS transport.
+- **`Standard A` (`82–94`, `0` critical signals, cryptographic integrity REQUIRED):** Clean HTTPS hygiene, strong provenance, and verified cryptographic integrity hash or signature; minor metadata/PQC enhancement available.
+- **`Standard B` (`65–81` OR missing cryptographic integrity hash without triple-miss, `0` critical signals):** Clean transport & zero poisoning, but lacks an artifact integrity hash (`NO_CRYPTOGRAPHIC_INTEGRITY_HASH` / unpinned package) — **capped at `Standard B`** under `v2.0.0`.
+- **`Advisory` (`< 65`, `>= 1` critical metadata signal, OR triple-miss provenance gap):** Cleartext HTTP, localhost/internal URL, leaked token, poisoning pattern, OR triple-miss (`NO_PUBLIC_SOURCE_REPO` + `UNDECLARED_REMOTE_AUTH_CONTRACT` + missing integrity hash/pinning). Maintainers can self-remediate for free and trigger instant re-scan.
 - **`Unverified Metadata`:** Incomplete manifest fields preventing full static scoring.
 
 ---

@@ -7,10 +7,11 @@
 **ArgonMesh Gate** is a zero-dependency Python 3.10+ CLI, library, and composite GitHub Action that audits **Agent-to-Agent (`A2A v1.0.1`)** `/.well-known/agent-card.json` discovery documents in clean-room CI (`0` third-party packages, `0` telemetry) or over SSRF-confined public HTTPS.
 
 - **Web Console & Live Edge Scanner:** https://argonmesh.com/#workbench
-- **Global MCP & A2A Security Index (100% Open Rubric):** https://argonmesh.com/index/
+- **5-Second Browser `mcp.json` Auditor (Zero Server Upload):** https://argonmesh.com/index/#mcp-auditor
+- **Global MCP & A2A Security Index (Open Rubric v2.0.0):** https://argonmesh.com/index/
 - **Verified A2A & MCP Exchange:** https://argonmesh.com/exchange/
 - **Open Deterministic Scoring Rubric (`0` Pay-to-Score):** [RUBRIC.md](RUBRIC.md)
-- **Companion Full Cryptographic & MCP Guard (`pip install mcp-tool-guard`):** https://github.com/khoap1220-hue/mcp-tool-guard
+- **Companion Full MCP Tool & Config Guard (`pip install "git+https://github.com/khoap1220-hue/mcp-tool-guard.git"` — PyPI release pending):** https://github.com/khoap1220-hue/mcp-tool-guard
 
 ---
 
@@ -20,8 +21,8 @@
 2. **`D2` Public-HTTPS & SSRF Confinement:** Rejects `http://`, `localhost`, RFC1918 private networks, IPv6 loopback/link-local, cloud metadata IPs (`169.254.169.254`, `metadata.google.internal`), unsafe redirect hops, and `strict_v1` `provider.url` vs `supportedInterfaces[*].url` issuer mismatches.
 3. **`D3` Tool-Poisoning & Trojan-Source Defense:** Scans prose fields for prompt-override directives, injected `<system>` / `<tool_call>` tags, and Unicode bidi control characters (`U+202A..U+202E`, `U+2066..U+2069`).
 4. **`D4` Secret Leak DLP:** Blocks accidentally embedded API tokens (`sk-...`, `ghp_...`, `AKIA...`, PEM private keys) in AgentCard prose without false-positiving on base64url post-quantum signature blobs.
-5. **`D5` Classical RFC 8785 JCS Signature Envelope:** Validates detached RFC 8785 JSON Canonicalization Scheme (`JCS`) SHA-256 digests and `EdDSA` (`Ed25519` 64-byte) / `ES256` JWS headers.
-6. **`D6` Hybrid Post-Quantum Attestation (`NIST FIPS 205` / `FIPS 204`):** Verifies presence and exact byte-length invariants of `SLH-DSA-SHA2-128f` (`17,088`-byte signature) and `ML-DSA` hybrid JWS envelopes.
+5. **`D5` Classical RFC 8785 JCS Signature Verification (`RFC 8032`):** Performs full pure-Python cryptographic verification of detached RFC 8785 JSON Canonicalization Scheme (`JCS`) `EdDSA` (`Ed25519` 64-byte) signatures against JWKS (fail-closed `CWE-347` protection; rejects forged bytes, `alg: none`, and inline `jwk`/`jku`/`x5u`/`x5c` headers).
+6. **`D6` Hybrid Post-Quantum Attestation (`NIST FIPS 205`):** Performs full pure-Python cryptographic verification of `SLH-DSA-SHA2-128f` (`17,088`-byte signature, ~`21.8 ms` stdlib verification) hybrid JWS envelopes against JWKS `AKP` keys (`0` third-party dependencies, `0` byte-length-only bypasses).
 7. **`D7` Protocol Capabilities & Input Modes:** Checks explicit `capabilities`, `defaultInputModes`, and `supportedInterfaces`.
 8. **`D8` JWKS Key-ID (`kid`) & Algorithm Cross-Binding:** Verifies every detached signature `kid` and `alg` against `/.well-known/jwks.json`.
 
@@ -67,13 +68,16 @@ You can also probe a live production domain post-deploy and upload **SARIF 2.1.0
 ## Local CLI Usage
 
 ```bash
+# 0. Install directly from GitHub source (0 external dependencies; PyPI Trusted Publisher pending)
+pip install "git+https://github.com/argonmesh/argonmesh-gate.git"
+
 # 1. Offline clean-room audit (0 network calls)
 python -m argonmesh_gate audit .well-known/agent-card.json --jwks .well-known/jwks.json --strict-v1
 
 # 2. Live SSRF-confined HTTPS probe + JSON or Markdown badge output
 python -m argonmesh_gate probe argonmesh.com --strict-v1 --format markdown
 
-# 3. Run unit test suite
+# 3. Run unit test suite (including CWE-347 forged Ed25519 & SLH-DSA regression vectors)
 python -B -m pytest -q
 ```
 
