@@ -8,7 +8,8 @@ import pathlib
 import sys
 
 from . import __version__
-from .verifier import AuditReport, audit_agent_card_dict, probe_live_agent_card
+from .mcp_auditor import McpAuditReport, audit_mcp_config_text
+from .verifier import AuditFinding, AuditReport, audit_agent_card_dict, probe_live_agent_card
 
 
 def _render_sarif(report: AuditReport) -> str:
@@ -100,10 +101,47 @@ def _render_report(report: AuditReport, fmt: str) -> str:
     return "\n".join(lines)
 
 
+def _render_mcp_report(report: McpAuditReport, fmt: str) -> str:
+    if fmt == "json":
+        return json.dumps(report.to_dict(), indent=2)
+    if fmt == "sarif":
+        return report.to_sarif(version=__version__)
+    if fmt == "markdown":
+        color = "10b981" if report.score >= 95 else ("0ea5e9" if report.score >= 80 else "f59e0b")
+        badge = (
+            f"[![ArgonMesh MCP Audit](https://img.shields.io/badge/ArgonMesh_MCP_Audit-"
+            f"{report.score}%2F100-{color}?style=flat-square)](https://argonmesh.com/index/#mcp-auditor)"
+        )
+        lines = [
+            badge,
+            "",
+            f"- **Target:** `{report.target}` (`{report.server_count}` MCP server(s))",
+            f"- **Verdict:** `{'PASS' if report.passed else 'FAIL'}` (`{report.score}/100` — {report.grade})",
+        ]
+        if report.findings:
+            lines.append("- **Findings:**")
+            for f in report.findings:
+                lines.append(f"  - `[{f.severity}]` `{f.code}` (`{f.field}`): {f.message}")
+        return "\n".join(lines)
+
+    status_tag = "PASS" if report.passed else "FAIL"
+    lines = [
+        f"[ArgonMesh Gate v{__version__} · MCP] {status_tag} | {report.score}/100 | {report.grade}",
+        f"  Target  : {report.target} ({report.server_count} server(s))",
+    ]
+    if report.findings:
+        lines.append("  Findings:")
+        for f in report.findings:
+            lines.append(f"    - [{f.severity}] {f.code} @ {f.field}: {f.message}")
+    else:
+        lines.append("  Findings: 0")
+    return "\n".join(lines)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="argonmesh-gate",
-        description="Zero-dependency A2A v1.0.1 & Hybrid Post-Quantum AgentCard conformance gate.",
+        description="Zero-dependency A2A v1.0.1, MCP Config & Hybrid Post-Quantum conformance gate.",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -115,6 +153,13 @@ def main(argv: list[str] | None = None) -> int:
     p_audit.add_argument("--format", choices=("text", "json", "markdown", "sarif"), default="text")
     p_audit.add_argument("--sarif-file", default="", help="Optional path to write SARIF 2.1.0 output for GitHub Code Scanning")
 
+    p_mcp = sub.add_parser("audit-mcp", help="Offline clean-room audit of mcp.json / claude_desktop_config.json (JSON & JSONC)")
+    p_mcp.add_argument("path", help="Path to local mcp.json, .cursor/mcp.json, .vscode/mcp.json, or claude_desktop_config.json")
+    p_mcp.add_argument("--min-score", type=int, default=0, help="Minimum required score (0..100) to exit 0")
+    p_mcp.add_argument("--format", choices=("text", "json", "markdown", "sarif"), default="text")
+    p_mcp.add_argument("--sarif-file", default="", help="Optional path to write SARIF 2.1.0 output for GitHub Code Scanning")
+    p_mcp.add_argument("--harden-out", default="", help="Optional path to write auto-hardened MCP config JSON")
+
     p_probe = sub.add_parser("probe", help="Live public-HTTPS SSRF-confined probe of a deployed AgentCard")
     p_probe.add_argument("target", help="Domain or HTTPS URL (e.g. argonmesh.com)")
     p_probe.add_argument("--strict-v1", action="store_true", default=True)
@@ -124,6 +169,39 @@ def main(argv: list[str] | None = None) -> int:
     p_probe.add_argument("--sarif-file", default="", help="Optional path to write SARIF 2.1.0 output for GitHub Code Scanning")
 
     args = parser.parse_args(argv)
+
+    if args.command == "audit-mcp":
+        try:
+            mcp_path = pathlib.Path(args.path)
+            mcp_report = audit_mcp_config_text(mcp_path.read_text(encoding="utf-8"), target=mcp_path.as_posix())
+        except Exception as exc:
+            print(f"[ArgonMesh Gate] ERROR: {exc}", file=sys.stderr)
+            return 2
+
+        min_score = max(0, min(100, int(args.min_score)))
+        if min_score > 0 and mcp_report.score < min_score:
+            mcp_report.findings.append(
+                AuditFinding(
+                    "SCORE_BELOW_MIN_THRESHOLD",
+                    "HIGH",
+                    "score",
+                    f"Score {mcp_report.score}/100 is below required --min-score {min_score}",
+                )
+            )
+            mcp_report.passed = False
+
+        if args.sarif_file:
+            sp = pathlib.Path(args.sarif_file)
+            sp.parent.mkdir(parents=True, exist_ok=True)
+            sp.write_text(mcp_report.to_sarif(version=__version__) + "\n", encoding="utf-8")
+
+        if args.harden_out:
+            hp = pathlib.Path(args.harden_out)
+            hp.parent.mkdir(parents=True, exist_ok=True)
+            hp.write_text(json.dumps(mcp_report.hardened_config, indent=2) + "\n", encoding="utf-8")
+
+        print(_render_mcp_report(mcp_report, args.format))
+        return 0 if mcp_report.passed else 1
 
     try:
         if args.command == "audit":
@@ -144,8 +222,6 @@ def main(argv: list[str] | None = None) -> int:
 
     min_iq = max(0, min(150, int(args.min_iq)))
     if min_iq > 0 and report.iq_score < min_iq:
-        from .verifier import AuditFinding
-
         report.findings.append(
             AuditFinding(
                 "IQ_BELOW_MIN_THRESHOLD",

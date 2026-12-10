@@ -12,6 +12,7 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
 from argonmesh_gate import (  # noqa: E402
+    __version__,
     audit_agent_card_dict,
     jcs_canonicalize,
     validate_public_https_url,
@@ -257,7 +258,7 @@ def test_cli_min_iq_threshold_enforced(tmp_path: pathlib.Path, capsys):
     rc_pass = cli_main(["audit", str(card_file), "--jwks", str(jwks_file), "--strict-v1", "--min-iq", "120", "--format", "text"])
     out_pass = capsys.readouterr().out
     assert rc_pass == 0
-    assert "v1.2.0" in out_pass
+    assert f"v{__version__}" in out_pass
 
     rc_fail = cli_main(["audit", str(card_file), "--jwks", str(jwks_file), "--strict-v1", "--min-iq", "145", "--format", "json"])
     out_fail = json.loads(capsys.readouterr().out)

@@ -74,10 +74,13 @@ pip install "git+https://github.com/argonmesh/argonmesh-gate.git"
 # 1. Offline clean-room audit (0 network calls)
 python -m argonmesh_gate audit .well-known/agent-card.json --jwks .well-known/jwks.json --strict-v1
 
-# 2. Live SSRF-confined HTTPS probe + JSON or Markdown badge output
+# 2. Offline MCP config audit (JSON & VS Code JSONC, SARIF 2.1.0 + auto-hardened output)
+python -m argonmesh_gate audit-mcp .cursor/mcp.json --sarif-file mcp-audit.sarif --harden-out mcp.hardened.json
+
+# 3. Live SSRF-confined HTTPS probe + JSON or Markdown badge output
 python -m argonmesh_gate probe argonmesh.com --strict-v1 --format markdown
 
-# 3. Run unit test suite (including CWE-347 forged Ed25519 & SLH-DSA regression vectors)
+# 4. Run unit test suite (including CWE-347 forged Ed25519/SLH-DSA & 26-vector MCP corpus)
 python -B -m pytest -q
 ```
 

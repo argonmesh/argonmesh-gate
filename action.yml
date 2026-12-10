@@ -1,5 +1,5 @@
 name: "ArgonMesh Gate — A2A & Hybrid PQC Conformance"
-description: "Zero-dependency CI gate verifying A2A AgentCards (Ed25519 + SLH-DSA-SHA2-128f JWS), SSRF confinement, and DLP."
+description: "Zero-dep CI gate auditing A2A AgentCards (Ed25519 + SLH-DSA) and MCP configs (mcp.json) with SARIF 2.1.0."
 author: "ArgonMesh (https://argonmesh.com)"
 branding:
   icon: "shield"
@@ -7,10 +7,14 @@ branding:
 
 inputs:
   target:
-    description: "Local path to agent-card.json or live HTTPS URL/domain"
+    description: "Local path to agent-card.json / mcp.json, or live HTTPS URL/domain"
     required: true
+  mode:
+    description: "Audit mode: auto (detects mcp.json vs agent-card/URL), agent-card, or mcp"
+    required: false
+    default: "auto"
   jwks:
-    description: "Optional path to local jwks.json (used when target is a local file)"
+    description: "Optional path to local jwks.json (used when target is a local AgentCard file)"
     required: false
     default: ""
   strict-v1:
@@ -18,7 +22,7 @@ inputs:
     required: false
     default: "true"
   min-iq:
-    description: "Minimum required ArgonMesh IQ score (0..150) to pass CI"
+    description: "Minimum required ArgonMesh IQ score (0..150 for A2A; 0..100 for MCP) to pass CI"
     required: false
     default: "0"
   format:
@@ -37,6 +41,7 @@ runs:
       shell: bash
       env:
         INPUT_TARGET: ${{ inputs.target }}
+        INPUT_MODE: ${{ inputs.mode }}
         INPUT_JWKS: ${{ inputs.jwks }}
         INPUT_STRICT: ${{ inputs.strict-v1 }}
         INPUT_MIN_IQ: ${{ inputs.min-iq }}
@@ -47,12 +52,21 @@ runs:
       run: |
         set -euo pipefail
         ARGS=()
-        if [[ "$INPUT_TARGET" =~ ^https?:// ]] || [[ ! -f "$INPUT_TARGET" && "$INPUT_TARGET" == *.* && "$INPUT_TARGET" != *.json ]]; then
+        BASE_NAME="$(basename "$INPUT_TARGET" | tr '[:upper:]' '[:lower:]')"
+        if [[ "$INPUT_MODE" == "mcp" ]] || [[ "$INPUT_MODE" == "auto" && ( "$BASE_NAME" == *mcp*.json || "$BASE_NAME" == *claude_desktop_config*.json ) ]]; then
+          MODE="audit-mcp"
+          if [[ -n "$INPUT_MIN_IQ" && "$INPUT_MIN_IQ" != "0" ]]; then
+            ARGS+=("--min-score" "$INPUT_MIN_IQ")
+          fi
+        elif [[ "$INPUT_TARGET" =~ ^https?:// ]] || [[ ! -f "$INPUT_TARGET" && "$INPUT_TARGET" == *.* && "$INPUT_TARGET" != *.json ]]; then
           MODE="probe"
           if [[ "$INPUT_STRICT" == "true" ]]; then
             ARGS+=("--strict-v1")
           else
             ARGS+=("--no-strict-v1")
+          fi
+          if [[ -n "$INPUT_MIN_IQ" && "$INPUT_MIN_IQ" != "0" ]]; then
+            ARGS+=("--min-iq" "$INPUT_MIN_IQ")
           fi
         else
           MODE="audit"
@@ -62,9 +76,9 @@ runs:
           if [[ "$INPUT_STRICT" == "true" ]]; then
             ARGS+=("--strict-v1")
           fi
-        fi
-        if [[ -n "$INPUT_MIN_IQ" && "$INPUT_MIN_IQ" != "0" ]]; then
-          ARGS+=("--min-iq" "$INPUT_MIN_IQ")
+          if [[ -n "$INPUT_MIN_IQ" && "$INPUT_MIN_IQ" != "0" ]]; then
+            ARGS+=("--min-iq" "$INPUT_MIN_IQ")
+          fi
         fi
         if [[ -n "$INPUT_SARIF_FILE" ]]; then
           ARGS+=("--sarif-file" "$INPUT_SARIF_FILE")

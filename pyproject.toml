@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "argonmesh-gate"
-version = "1.2.0"
-description = "Zero-dependency A2A v1.0.1 & Hybrid Post-Quantum (Ed25519 + NIST FIPS 205 SLH-DSA-SHA2-128f) AgentCard conformance and SSRF/DLP CI gate."
+version = "1.3.0"
+description = "Zero-dependency A2A v1.0.1, MCP Config (mcp.json/JSONC) & Hybrid Post-Quantum (Ed25519 + NIST FIPS 205 SLH-DSA-SHA2-128f) CI security gate."
 readme = "README.md"
 requires-python = ">=3.10"
 license = {text = "MIT"}
