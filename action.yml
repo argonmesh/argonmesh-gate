@@ -1,5 +1,5 @@
 name: "ArgonMesh Gate — A2A & Hybrid PQC Conformance"
-description: "Zero-dep CI gate auditing A2A AgentCards (Ed25519 + SLH-DSA) and MCP configs (mcp.json) with SARIF 2.1.0."
+description: "Zero-dep CI gate auditing A2A AgentCards (Ed25519 + SLH-DSA) and MCP configs (mcp.json) with PR Summary & SARIF 2.1.0."
 author: "ArgonMesh (https://argonmesh.com)"
 branding:
   icon: "shield"
@@ -7,14 +7,15 @@ branding:
 
 inputs:
   target:
-    description: "Local path to agent-card.json / mcp.json, or live HTTPS URL/domain"
-    required: true
+    description: "Directory to auto-scan (default '.'), local path to agent-card.json / mcp.json, or live HTTPS URL/domain"
+    required: false
+    default: "."
   mode:
-    description: "Audit mode: auto (detects mcp.json vs agent-card/URL), agent-card, or mcp"
+    description: "Audit mode: auto (detects repo directory, mcp.json, or agent-card/URL), scan-repo, agent-card, or mcp"
     required: false
     default: "auto"
   jwks:
-    description: "Optional path to local jwks.json (used when target is a local AgentCard file)"
+    description: "Optional path to local jwks.json (auto-discovered in .well-known/jwks.json during scan-repo)"
     required: false
     default: ""
   strict-v1:
@@ -22,9 +23,17 @@ inputs:
     required: false
     default: "true"
   min-iq:
-    description: "Minimum required ArgonMesh IQ score (0..150 for A2A; 0..100 for MCP) to pass CI"
+    description: "Minimum required ArgonMesh IQ score (0..150 for A2A; fallback 0..100 for MCP) to pass CI"
     required: false
     default: "0"
+  min-score:
+    description: "Minimum required MCP config security score (0..100) to pass CI"
+    required: false
+    default: "0"
+  require-targets:
+    description: "Fail CI if scan-repo finds 0 A2A/MCP files in target directory"
+    required: false
+    default: "false"
   format:
     description: "Output format: text, json, markdown, or sarif"
     required: false
@@ -33,6 +42,10 @@ inputs:
     description: "Optional file path to write SARIF 2.1.0 report for GitHub Security Tab"
     required: false
     default: ""
+  step-summary:
+    description: "Automatically render Markdown Security Summary table to $GITHUB_STEP_SUMMARY (true/false)"
+    required: false
+    default: "true"
 
 runs:
   using: "composite"
@@ -45,12 +58,18 @@ runs:
         INPUT_JWKS: ${{ inputs.jwks }}
         INPUT_STRICT: ${{ inputs.strict-v1 }}
         INPUT_MIN_IQ: ${{ inputs.min-iq }}
+        INPUT_MIN_SCORE: ${{ inputs.min-score }}
+        INPUT_REQUIRE_TARGETS: ${{ inputs.require-targets }}
         INPUT_FORMAT: ${{ inputs.format }}
         INPUT_SARIF_FILE: ${{ inputs.sarif-file }}
+        INPUT_STEP_SUMMARY: ${{ inputs.step-summary }}
         PYTHONPATH: ${{ github.action_path }}
         PYTHONDONTWRITEBYTECODE: "1"
       run: |
         set -euo pipefail
+        if [[ "$INPUT_STEP_SUMMARY" == "false" ]]; then
+          export GITHUB_STEP_SUMMARY=""
+        fi
         ARGS=()
         BASE_NAME="$(basename "$INPUT_TARGET" | tr '[:upper:]' '[:lower:]')"
         if [[ "$INPUT_TARGET" =~ ^https?:// ]]; then
@@ -63,12 +82,35 @@ runs:
           if [[ -n "$INPUT_MIN_IQ" && "$INPUT_MIN_IQ" != "0" ]]; then
             ARGS+=("--min-iq" "$INPUT_MIN_IQ")
           fi
+        elif [[ "$INPUT_MODE" == "scan-repo" ]] || [[ "$INPUT_MODE" == "auto" && -d "$INPUT_TARGET" ]]; then
+          MODE="scan-repo"
+          if [[ -n "$INPUT_JWKS" ]]; then
+            ARGS+=("--jwks" "$INPUT_JWKS")
+          fi
+          if [[ "$INPUT_STRICT" == "true" ]]; then
+            ARGS+=("--strict-v1")
+          else
+            ARGS+=("--no-strict-v1")
+          fi
+          if [[ -n "$INPUT_MIN_IQ" && "$INPUT_MIN_IQ" != "0" ]]; then
+            ARGS+=("--min-iq" "$INPUT_MIN_IQ")
+          fi
+          if [[ -n "$INPUT_MIN_SCORE" && "$INPUT_MIN_SCORE" != "0" ]]; then
+            ARGS+=("--min-score" "$INPUT_MIN_SCORE")
+          fi
+          if [[ "$INPUT_REQUIRE_TARGETS" == "true" ]]; then
+            ARGS+=("--require-targets")
+          fi
         elif [[ "$INPUT_MODE" == "mcp" ]] || [[ "$INPUT_MODE" == "auto" && ( "$BASE_NAME" == *mcp*.json* || "$BASE_NAME" == *claude_desktop_config*.json* || "$BASE_NAME" == ".claude.json" ) ]]; then
           MODE="audit-mcp"
-          if [[ -n "$INPUT_MIN_IQ" && "$INPUT_MIN_IQ" != "0" ]]; then
-            ARGS+=("--min-score" "$INPUT_MIN_IQ")
+          EFF_SCORE="$INPUT_MIN_SCORE"
+          if [[ -z "$EFF_SCORE" || "$EFF_SCORE" == "0" ]]; then
+            EFF_SCORE="$INPUT_MIN_IQ"
           fi
-        elif [[ "$INPUT_MODE" != "agent-card" && ! -f "$INPUT_TARGET" && "$INPUT_TARGET" == *.* && "$INPUT_TARGET" != *.json* ]]; then
+          if [[ -n "$EFF_SCORE" && "$EFF_SCORE" != "0" ]]; then
+            ARGS+=("--min-score" "$EFF_SCORE")
+          fi
+        elif [[ "$INPUT_MODE" != "agent-card" && ! -e "$INPUT_TARGET" && "$INPUT_TARGET" == *.* && "$INPUT_TARGET" != *.json* ]]; then
           MODE="probe"
           if [[ "$INPUT_STRICT" == "true" ]]; then
             ARGS+=("--strict-v1")

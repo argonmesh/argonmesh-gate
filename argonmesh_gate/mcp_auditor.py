@@ -116,7 +116,7 @@ class McpAuditReport:
             "hardened_config": self.hardened_config,
         }
 
-    def to_sarif(self, *, version: str = "1.3.1") -> str:
+    def to_sarif(self, *, version: str = "1.3.2") -> str:
         sev_to_level = {"CRITICAL": "error", "HIGH": "error", "MEDIUM": "warning", "INFO": "note"}
         rules_by_id: dict[str, dict[str, Any]] = {}
         results: list[dict[str, Any]] = []

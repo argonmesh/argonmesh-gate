@@ -1,11 +1,37 @@
-# ArgonMesh Gate (`argonmesh-gate` · `v1.3.1`)
+# ArgonMesh Gate (`argonmesh-gate` · `v1.3.2`)
 
-[![ArgonMesh Gate](https://img.shields.io/badge/ArgonMesh_Gate-v1.3.1_IQ_150%2F150_Hybrid_PQC-10b981?style=flat-square)](https://argonmesh.com/?scan=https%3A%2F%2Fargonmesh.com%2F.well-known%2Fagent-card.json)
+[![ArgonMesh Gate](https://img.shields.io/badge/ArgonMesh_Gate-v1.3.2_IQ_150%2F150_Hybrid_PQC-10b981?style=flat-square)](https://argonmesh.com/?scan=https%3A%2F%2Fargonmesh.com%2F.well-known%2Fagent-card.json)
 [![PyPI](https://img.shields.io/pypi/v/argonmesh-gate?style=flat-square&color=0ea5e9)](https://pypi.org/project/argonmesh-gate/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-38bdf8?style=flat-square)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B_Zero--Deps-0ea5e9?style=flat-square)](pyproject.toml)
 
-**ArgonMesh Gate (`v1.3.1`)** is a zero-dependency Python 3.10+ CLI, library, and composite GitHub Action that audits **Agent-to-Agent (`A2A v1.0.1`)** `/.well-known/agent-card.json` discovery documents and **`mcp.json` / VS Code JSONC** configurations in clean-room CI (`0` third-party packages, `0` telemetry) or over DNS-pinned, SSRF-confined public HTTPS.
+**ArgonMesh Gate (`v1.3.2`)** is a zero-dependency Python 3.10+ CLI, library, `pre-commit` hook, and composite GitHub Action that audits **Agent-to-Agent (`A2A v1.0.1`)** `/.well-known/agent-card.json` discovery documents and **`mcp.json` / VS Code JSONC** configurations in clean-room CI (`0` third-party packages, `0` telemetry) or over DNS-pinned, SSRF-confined public HTTPS.
+
+## Quick Drop-In: `pre-commit` (5 Lines) & GitHub Action PR Summary
+
+**1. Local `pre-commit` Hook (`.pre-commit-config.yaml` — zero dependencies):**
+
+```yaml
+repos:
+  - repo: https://github.com/argonmesh/argonmesh-gate
+    rev: v1.3.2
+    hooks:
+      - id: argonmesh-gate-auto # or `argonmesh-gate-mcp` for staged *mcp*.json files
+```
+
+**2. GitHub Action Auto-Scan + `$GITHUB_STEP_SUMMARY` PR Security Table (`.github/workflows/argonmesh-gate.yml`):**
+
+```yaml
+on: [push, pull_request]
+jobs:
+  argonmesh-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: argonmesh/argonmesh-gate@v1
+```
+
+Auto-discovers `.well-known/agent-card.json`, `agent-card.json`, `.cursor/mcp.json`, `.vscode/mcp.json`, and `mcp.json`, blocks leaked secrets / unpinned packages / SSRF / forged JWS signatures, and renders a Markdown Security Summary table (`Verified A+` .. `Advisory` + remediation steps) directly into `$GITHUB_STEP_SUMMARY` on every PR.
 
 - **Web Console & Live Edge Scanner:** https://argonmesh.com/#workbench
 - **5-Second Browser `mcp.json` Auditor (Zero Server Upload):** https://argonmesh.com/index/#mcp-auditor
@@ -30,25 +56,9 @@
 
 ---
 
-## GitHub Action Usage (`uses: argonmesh/argonmesh-gate@v1`)
+## Advanced GitHub Action Usage (`uses: argonmesh/argonmesh-gate@v1`)
 
-```yaml
-name: A2A Conformance Gate
-on: [push, pull_request]
-
-jobs:
-  verify-agent-card:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: argonmesh/argonmesh-gate@v1
-        with:
-          target: .well-known/agent-card.json
-          jwks: .well-known/jwks.json
-          strict-v1: "true"
-```
-
-You can also probe a live production domain post-deploy and upload **SARIF 2.1.0** findings straight to the **GitHub Security → Code Scanning** tab:
+Explicitly target an AgentCard or probe a live production domain post-deploy and upload **SARIF 2.1.0** findings straight to the **GitHub Security → Code Scanning** tab (while also emitting `$GITHUB_STEP_SUMMARY`):
 
 ```yaml
       - uses: argonmesh/argonmesh-gate@v1
@@ -70,19 +80,24 @@ You can also probe a live production domain post-deploy and upload **SARIF 2.1.0
 ## Local CLI Usage
 
 ```bash
-# 0. Install v1.3.1 from PyPI (0 external dependencies)
+# 0. Install v1.3.2 from PyPI (0 external dependencies)
 pip install argonmesh-gate
 
-# 1. Offline clean-room A2A AgentCard audit (0 network calls, 1 MiB bounded)
+# 1. Zero-config repository auto-scan (discovers agent-card.json + .cursor/.vscode/mcp.json)
+argonmesh-gate scan-repo
+# or shorthand:
+argonmesh-gate --auto --step-summary security-summary.md
+
+# 2. Offline clean-room A2A AgentCard audit (0 network calls, 1 MiB bounded)
 argonmesh-gate audit .well-known/agent-card.json --jwks .well-known/jwks.json --strict-v1
 
-# 2. Offline MCP config audit (JSON & VS Code JSONC, SARIF 2.1.0 + auto-hardened output)
+# 3. Offline MCP config audit (JSON & VS Code JSONC, SARIF 2.1.0 + auto-hardened output)
 argonmesh-gate audit-mcp .cursor/mcp.json --sarif-file mcp-audit.sarif --harden-out mcp.hardened.json
 
-# 3. Live DNS-pinned SSRF-confined HTTPS probe + JSON or Markdown badge output
+# 4. Live DNS-pinned SSRF-confined HTTPS probe + JSON or Markdown badge output
 argonmesh-gate probe argonmesh.com --strict-v1 --format markdown
 
-# 4. Run unit test suite (including 10-vector standalone CWE-347 JWS pack & 45+ vector MCP corpus)
+# 5. Run unit test suite (CWE-347 JWS pack, 45+ MCP corpus, pre-commit & scan-repo summary tests)
 python -B -m pytest -q
 ```
 

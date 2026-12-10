@@ -25,7 +25,9 @@ jobs:
       - name: Run zero-dependency cryptographic & adversarial test suite
         env:
           PYTHONDONTWRITEBYTECODE: "1"
-        run: python -B -m pytest -q
+        run: |
+          python -B -m pytest -q
+          python -B -m argonmesh_gate scan-repo .
 
   live-self-audit:
     needs: test

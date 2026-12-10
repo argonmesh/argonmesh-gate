@@ -1,0 +1,14 @@
+- id: argonmesh-gate-auto
+  name: ArgonMesh Gate — Auto-Scan A2A AgentCard & MCP Configs
+  description: Zero-dependency auto-discovery and security audit of agent-card.json and mcp.json/JSONC files in the repository.
+  entry: argonmesh-gate scan-repo
+  language: python
+  pass_filenames: false
+  always_run: true
+
+- id: argonmesh-gate-mcp
+  name: ArgonMesh Gate — Audit Modified MCP Configs
+  description: Zero-dependency security audit of modified *mcp*.json/JSONC files for leaked secrets, RCE shells, unpinned packages, SSRF, and tool poisoning.
+  entry: argonmesh-gate audit-mcp
+  language: python
+  files: (^|/)([^/]*mcp[^/]*\.jsonc?|claude_desktop_config\.json|\.claude\.json)$
