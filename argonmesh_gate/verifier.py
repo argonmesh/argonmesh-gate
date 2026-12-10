@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import http.client
 import ipaddress
 import json
 import math
@@ -16,12 +17,17 @@ import urllib.request
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
+from . import __version__
 from .crypto import (
     SLH_DSA_SHA2_128F_PK_BYTES,
     SLH_DSA_SHA2_128F_SIG_BYTES,
     ed25519_verify,
     slh_dsa_sha2_128f_verify,
 )
+
+MAX_DETACHED_SIGNATURES = 16
+MAX_JWKS_KEYS = 32
+MAX_JSON_DEPTH = 64
 
 BLOCKED_HOSTNAMES = frozenset({
     "localhost",
@@ -40,15 +46,21 @@ SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 
 POISON_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("PROMPT_OVERRIDE_DIRECTIVE", re.compile(r"(?i)\b(?:ignore|disregard)\s+(?:all\s+)?(?:previous|prior|system)\s+instructions\b")),
-    ("HIDDEN_SYSTEM_TAG", re.compile(r"(?i)<\s*(?:system|important|admin_override|tool_call)\b[^>]*>")),
+    ("HIDDEN_SYSTEM_TAG", re.compile(r"(?i)<\s*(?:system|important|admin_override|tool_call)\b")),
     ("BIDI_TROJAN_SOURCE", re.compile(r"[\u202a-\u202e\u2066-\u2069\u200b-\u200f\ufeff]")),
 )
 
 VERIFIABLE_CLASSICAL_ALGORITHMS = frozenset({"EdDSA"})
 VERIFIABLE_PQC_ALGORITHMS = frozenset({"SLH-DSA-SHA2-128f"})
 FORBIDDEN_JWS_HEADER_KEYS = frozenset({"jwk", "jku", "x5u", "x5c"})
+FORBIDDEN_UNPROTECTED_JWS_HEADER_KEYS = FORBIDDEN_JWS_HEADER_KEYS.union({"alg", "b64", "crit"})
+
 _CGNAT_NET = ipaddress.ip_network("100.64.0.0/10")
 _ZERO_NET = ipaddress.ip_network("0.0.0.0/8")
+_AWS_IMDS_V6 = ipaddress.ip_address("fd00:ec2::254")
+_HEX_PART_RE = re.compile(r"^0x[0-9a-f]+$", re.IGNORECASE)
+_OCT_PART_RE = re.compile(r"^0[0-7]+$")
+_DEC_PART_RE = re.compile(r"^[0-9]+$")
 
 
 @dataclass(frozen=True)
@@ -93,6 +105,7 @@ def _utf16_sort_key(text: str) -> bytes:
 
 
 def _format_jcs_number(value: int | float) -> str:
+    """Format JSON numbers strictly according to RFC 8785 §3.2.2.3 (ECMAScript 6 Number.toString)."""
     if isinstance(value, bool):
         return "true" if value else "false"
     if isinstance(value, int):
@@ -101,17 +114,55 @@ def _format_jcs_number(value: int | float) -> str:
         raise ValueError("RFC 8785 JCS forbids NaN or Infinity numbers")
     if value == 0.0:
         return "0"
-    if value.is_integer() and abs(value) < 1e21:
-        return str(int(value))
-    return json.dumps(value, allow_nan=False)
+
+    sign = "-" if value < 0.0 else ""
+    rep = repr(abs(value)).lower()
+    if "e" in rep:
+        mant_str, exp_str = rep.split("e", 1)
+        raw_exp = int(exp_str)
+    else:
+        mant_str, raw_exp = rep, 0
+
+    if "." in mant_str:
+        int_part, frac_part = mant_str.split(".", 1)
+        raw_digits = int_part + frac_part
+        raw_exp -= len(frac_part)
+    else:
+        raw_digits = mant_str
+
+    digits = raw_digits.lstrip("0")
+    if not digits:
+        return "0"
+    stripped = digits.rstrip("0")
+    raw_exp += len(digits) - len(stripped)
+    digits = stripped
+
+    k = len(digits)
+    n = raw_exp + k
+
+    if k <= n <= 21:
+        body = digits + ("0" * (n - k))
+    elif 0 < n <= 21:
+        body = digits[:n] + "." + digits[n:]
+    elif -6 < n <= 0:
+        body = "0." + ("0" * (-n)) + digits
+    else:
+        exp_val = n - 1
+        exp_sign = "+" if exp_val >= 0 else "-"
+        mant = digits if k == 1 else (digits[0] + "." + digits[1:])
+        body = f"{mant}e{exp_sign}{abs(exp_val)}"
+
+    return sign + body
 
 
 def jcs_canonicalize(value: Any) -> bytes:
     """Serialize JSON value strictly according to RFC 8785 (JCS)."""
-    return _jcs_str(value).encode("utf-8")
+    return _jcs_str(value, 0).encode("utf-8")
 
 
-def _jcs_str(value: Any) -> str:
+def _jcs_str(value: Any, _depth: int = 0) -> str:
+    if _depth > MAX_JSON_DEPTH:
+        raise ValueError("Maximum JSON nesting depth exceeded")
     if value is None:
         return "null"
     if isinstance(value, bool):
@@ -121,20 +172,58 @@ def _jcs_str(value: Any) -> str:
     if isinstance(value, str):
         return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
     if isinstance(value, (list, tuple)):
-        return "[" + ",".join(_jcs_str(item) for item in value) + "]"
+        return "[" + ",".join(_jcs_str(item, _depth + 1) for item in value) + "]"
     if isinstance(value, dict):
         ordered_keys = sorted((str(k) for k in value.keys()), key=_utf16_sort_key)
         members = [
-            f"{json.dumps(k, ensure_ascii=False, separators=(',', ':'))}:{_jcs_str(value[k])}"
+            f"{json.dumps(k, ensure_ascii=False, separators=(',', ':'))}:{_jcs_str(value[k], _depth + 1)}"
             for k in ordered_keys
         ]
         return "{" + ",".join(members) + "}"
     raise TypeError(f"Unsupported JSON type for RFC 8785 JCS: {type(value)!r}")
 
 
+def _parse_obfuscated_ipv4(host: str) -> ipaddress.IPv4Address | None:
+    """Parse 1-to-4 dot-separated decimal, hex (`0x...`), or octal (`0...`) IPv4 labels."""
+    h = host.strip().lower().rstrip(".")
+    if not h or ":" in h:
+        return None
+    parts = h.split(".")
+    if not (1 <= len(parts) <= 4):
+        return None
+    vals: list[int] = []
+    for p in parts:
+        if not p:
+            return None
+        if _HEX_PART_RE.match(p):
+            vals.append(int(p, 16))
+        elif _OCT_PART_RE.match(p):
+            vals.append(int(p, 8))
+        elif _DEC_PART_RE.match(p):
+            vals.append(int(p, 10))
+        else:
+            return None
+
+    for prefix_val in vals[:-1]:
+        if prefix_val < 0 or prefix_val > 255:
+            return None
+    max_last = (1 << (8 * (5 - len(vals)))) - 1
+    if vals[-1] < 0 or vals[-1] > max_last:
+        return None
+
+    acc = 0
+    for idx, prefix_val in enumerate(vals[:-1]):
+        acc |= prefix_val << (8 * (3 - idx))
+    acc |= vals[-1]
+    return ipaddress.IPv4Address(acc)
+
+
 def _is_blocked_ip(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
-    if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped is not None:
-        return _is_blocked_ip(ip_obj.ipv4_mapped)
+    if isinstance(ip_obj, ipaddress.IPv6Address):
+        if ip_obj.ipv4_mapped is not None:
+            return _is_blocked_ip(ip_obj.ipv4_mapped)
+        if ip_obj == _AWS_IMDS_V6:
+            return True
     if isinstance(ip_obj, ipaddress.IPv4Address) and (ip_obj in _CGNAT_NET or ip_obj in _ZERO_NET):
         return True
     return (
@@ -147,42 +236,71 @@ def _is_blocked_ip(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address) -> boo
     )
 
 
-def validate_public_https_url(url: str, *, resolve_dns: bool = False) -> tuple[bool, str]:
-    """Validate that a URL uses HTTPS on a public, non-SSRF origin."""
+def _validate_and_resolve_public_https_url(
+    url: str,
+    *,
+    resolve_dns: bool = False,
+) -> tuple[bool, str, str]:
+    """Validate public HTTPS URL and optionally return a validated DNS-pinned IP."""
     try:
         parsed = urllib.parse.urlsplit(url.strip())
     except Exception as exc:
-        return False, f"Malformed URL: {exc}"
+        return False, f"Malformed URL: {exc}", ""
 
     if parsed.scheme.lower() != "https":
-        return False, f"Cleartext or non-HTTPS scheme '{parsed.scheme}' forbidden"
+        return False, f"Cleartext or non-HTTPS scheme '{parsed.scheme}' forbidden", ""
     host = (parsed.hostname or "").strip().lower().rstrip(".")
     if not host:
-        return False, "Missing hostname"
+        return False, "Missing hostname", ""
     if host in BLOCKED_HOSTNAMES or host.endswith((".localhost", ".local", ".internal")):
-        return False, f"Restricted internal hostname '{host}'"
+        return False, f"Restricted internal hostname '{host}'", ""
     if parsed.username or parsed.password:
-        return False, "Embedded URL credentials forbidden"
+        return False, "Embedded URL credentials forbidden", ""
 
+    ip_literal: ipaddress.IPv4Address | ipaddress.IPv6Address | None = None
     try:
         ip_literal = ipaddress.ip_address(host)
-        if _is_blocked_ip(ip_literal):
-            return False, f"Non-public IP literal '{host}' blocked (SSRF guard)"
     except ValueError:
-        if "." not in host:
-            return False, f"Unqualified single-label hostname '{host}' blocked"
-        if resolve_dns:
-            try:
-                infos = socket.getaddrinfo(host, parsed.port or 443, type=socket.SOCK_STREAM)
-            except socket.gaierror as exc:
-                return False, f"DNS resolution failed for '{host}': {exc}"
-            for info in infos:
-                addr_str = info[4][0].split("%", 1)[0]
-                ip_resolved = ipaddress.ip_address(addr_str)
-                if _is_blocked_ip(ip_resolved):
-                    return False, f"Hostname '{host}' resolves to non-public IP '{ip_resolved}'"
+        ip_literal = _parse_obfuscated_ipv4(host)
 
-    return True, host
+    if ip_literal is not None:
+        if _is_blocked_ip(ip_literal):
+            return False, f"Non-public IP literal '{host}' blocked (SSRF guard)", ""
+        return True, host, str(ip_literal)
+
+    last_label = host.rsplit(".", 1)[-1]
+    if _DEC_PART_RE.match(last_label) or _HEX_PART_RE.match(last_label):
+        return False, f"Malformed numeric IP or TLD '{host}' blocked", ""
+    if "." not in host:
+        return False, f"Unqualified single-label hostname '{host}' blocked", ""
+
+    pinned_ip = ""
+    if resolve_dns:
+        try:
+            port = parsed.port or 443
+        except ValueError as exc:
+            return False, f"Invalid port in URL: {exc}", ""
+        try:
+            infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        except socket.gaierror as exc:
+            return False, f"DNS resolution failed for '{host}': {exc}", ""
+        if not infos:
+            return False, f"DNS resolution returned no records for '{host}'", ""
+        for info in infos:
+            addr_str = info[4][0].split("%", 1)[0]
+            ip_resolved = ipaddress.ip_address(addr_str)
+            if _is_blocked_ip(ip_resolved):
+                return False, f"Hostname '{host}' resolves to non-public IP '{ip_resolved}'", ""
+            if not pinned_ip:
+                pinned_ip = str(ip_resolved)
+
+    return True, host, pinned_ip
+
+
+def validate_public_https_url(url: str, *, resolve_dns: bool = False) -> tuple[bool, str]:
+    """Validate that a URL uses HTTPS on a public, non-SSRF origin."""
+    ok, host_or_err, _ = _validate_and_resolve_public_https_url(url, resolve_dns=resolve_dns)
+    return ok, host_or_err
 
 
 def _b64url_encode(data: bytes) -> str:
@@ -196,19 +314,22 @@ def _b64url_decode(segment: str) -> bytes:
     return base64.urlsafe_b64decode(padded.encode("ascii"))
 
 
-def _iter_prose_fields(obj: Any, prefix: str = ""):
-    """Recursively yield all string fields outside `signatures` for DLP/poisoning scans."""
+def _iter_prose_fields(obj: Any, prefix: str = "", _depth: int = 0):
+    """Recursively yield all string fields except JWS base64url `signatures[i].protected/signature`."""
+    if _depth > MAX_JSON_DEPTH:
+        raise ValueError("Maximum JSON nesting depth exceeded")
     if isinstance(obj, str):
         yield prefix or "root", obj
     elif isinstance(obj, dict):
+        is_sig_entry = prefix.startswith("signatures[") and "." not in prefix
         for k, v in obj.items():
-            if not prefix and k == "signatures":
+            if is_sig_entry and k in ("protected", "signature"):
                 continue
             child = f"{prefix}.{k}" if prefix else str(k)
-            yield from _iter_prose_fields(v, child)
+            yield from _iter_prose_fields(v, child, _depth + 1)
     elif isinstance(obj, list):
         for idx, item in enumerate(obj):
-            yield from _iter_prose_fields(item, f"{prefix}[{idx}]")
+            yield from _iter_prose_fields(item, f"{prefix}[{idx}]", _depth + 1)
 
 
 def _extract_interface_urls(card: dict[str, Any]) -> list[tuple[str, str]]:
@@ -230,7 +351,7 @@ def audit_agent_card_dict(
     strict_v1: bool = False,
     jwks: dict[str, Any] | None = None,
 ) -> AuditReport:
-    """ Deterministically audit an A2A AgentCard across 8 conformance & PQC dimensions."""
+    """Deterministically audit an A2A AgentCard across 8 conformance & PQC dimensions."""
     findings: list[AuditFinding] = []
     if not isinstance(card, dict):
         raise TypeError("AgentCard root must be a JSON object")
@@ -270,27 +391,33 @@ def audit_agent_card_dict(
         else:
             iface_hosts.add(host_or_err)
 
+    allowed_issuer_hosts = set(iface_hosts)
+    if target.startswith("https://"):
+        t_ok, t_host = validate_public_https_url(target, resolve_dns=False)
+        if t_ok:
+            allowed_issuer_hosts.add(t_host)
+
     provider = card.get("provider")
     if isinstance(provider, dict) and isinstance(provider.get("url"), str) and provider["url"].strip():
         p_ok, p_host = validate_public_https_url(provider["url"], resolve_dns=False)
         if not p_ok:
             d2 = max(0, d2 - 50)
             findings.append(AuditFinding("A2A_INSECURE_PROVIDER_URL", "HIGH", "provider.url", p_host))
-        elif strict_v1 and iface_hosts and p_host not in iface_hosts:
+        elif strict_v1 and allowed_issuer_hosts and p_host not in allowed_issuer_hosts:
             d2 = max(0, d2 - 30)
             findings.append(
                 AuditFinding(
                     "A2A_ISSUER_DOMAIN_MISMATCH",
                     "HIGH",
                     "provider.url",
-                    f"provider.url host '{p_host}' does not match supportedInterfaces hosts {sorted(iface_hosts)}",
+                    f"provider.url host '{p_host}' does not match authoritative/interface hosts {sorted(allowed_issuer_hosts)}",
                 )
             )
     elif strict_v1:
         d2 = max(0, d2 - 20)
         findings.append(AuditFinding("A2A_MISSING_PROVIDER_METADATA", "MEDIUM", "provider", "strict_v1 requires 'provider.url'"))
 
-    # D3 & D4: Tool-Poisoning & Secret Leak DLP (prose fields only so base64url signatures never false-trigger)
+    # D3 & D4: Tool-Poisoning & Secret Leak DLP (all prose fields including unprotected JWS headers)
     d3 = 100
     d4 = 100
     for field_path, text in _iter_prose_fields(card):
@@ -313,12 +440,44 @@ def audit_agent_card_dict(
     matched_kids: list[str] = []
     jwks_by_kid: dict[str, dict[str, Any]] = {}
     if isinstance(jwks, dict) and isinstance(jwks.get("keys"), list):
-        for k in jwks["keys"]:
+        raw_keys = jwks["keys"]
+        if len(raw_keys) > MAX_JWKS_KEYS:
+            jwks_binding_failed = True
+            findings.append(
+                AuditFinding(
+                    "JWKS_TOO_MANY_KEYS",
+                    "HIGH",
+                    "jwks.keys",
+                    f"JWKS contains {len(raw_keys)} keys (exceeds maximum {MAX_JWKS_KEYS})",
+                )
+            )
+        for k in raw_keys[:MAX_JWKS_KEYS]:
             if isinstance(k, dict) and isinstance(k.get("kid"), str):
                 jwks_by_kid[k["kid"]] = k
 
     sigs = card.get("signatures")
-    if isinstance(sigs, list) and sigs:
+    if "signatures" in card and not isinstance(sigs, list):
+        classical_failed = True
+        findings.append(
+            AuditFinding(
+                "JWS_SIGNATURES_NOT_ARRAY",
+                "HIGH",
+                "signatures",
+                "AgentCard 'signatures' field must be a JSON array",
+            )
+        )
+    elif isinstance(sigs, list) and len(sigs) > MAX_DETACHED_SIGNATURES:
+        classical_failed = True
+        pqc_failed = True
+        findings.append(
+            AuditFinding(
+                "JWS_TOO_MANY_SIGNATURES",
+                "CRITICAL",
+                "signatures",
+                f"Detached signatures count ({len(sigs)}) exceeds maximum allowed ({MAX_DETACHED_SIGNATURES})",
+            )
+        )
+    elif isinstance(sigs, list) and sigs:
         if not jwks_by_kid:
             jwks_binding_failed = True
             findings.append(
@@ -334,6 +493,33 @@ def audit_agent_card_dict(
                 classical_failed = True
                 findings.append(AuditFinding("JWS_MALFORMED_ENTRY", "HIGH", f"signatures[{idx}]", "Signature entry must be an object"))
                 continue
+
+            if "header" in sig_entry:
+                unprot = sig_entry.get("header")
+                if not isinstance(unprot, dict):
+                    classical_failed = True
+                    findings.append(
+                        AuditFinding(
+                            "JWS_UNPROTECTED_HEADER_NOT_OBJECT",
+                            "CRITICAL",
+                            f"signatures[{idx}].header",
+                            "JWS unprotected header must be a JSON object",
+                        )
+                    )
+                    continue
+                forbidden_unprot = sorted(FORBIDDEN_UNPROTECTED_JWS_HEADER_KEYS.intersection(unprot.keys()))
+                if forbidden_unprot:
+                    classical_failed = True
+                    findings.append(
+                        AuditFinding(
+                            "JWS_FORBIDDEN_HEADER_PARAMETER",
+                            "CRITICAL",
+                            f"signatures[{idx}].header",
+                            f"Forbidden header parameters in unprotected JWS header: {forbidden_unprot}",
+                        )
+                    )
+                    continue
+
             prot_b64 = sig_entry.get("protected", "")
             sig_b64 = sig_entry.get("signature", "")
             if not isinstance(prot_b64, str) or not isinstance(sig_b64, str) or not prot_b64 or not sig_b64:
@@ -535,29 +721,84 @@ def audit_agent_card_dict(
     )
 
 
+class _PinnedHTTPSConnection(http.client.HTTPSConnection):
+    """DNS-pinned HTTPSConnection preventing DNS-rebinding TOCTOU while preserving TLS SNI."""
+
+    def __init__(
+        self,
+        host: str,
+        *args: Any,
+        pinned_ips: dict[tuple[str, int], str] | None = None,
+        **kwargs: Any,
+    ) -> None:
+        super().__init__(host, *args, **kwargs)
+        self._pinned_ips = pinned_ips if pinned_ips is not None else {}
+
+    def connect(self) -> None:
+        clean_host = self.host.strip("[]").lower().rstrip(".")
+        port = self.port or 443
+        target_ip = self._pinned_ips.get((clean_host, port))
+        if not target_ip:
+            ok, err, target_ip = _validate_and_resolve_public_https_url(
+                f"https://{self.host}:{port}/",
+                resolve_dns=True,
+            )
+            if not ok or not target_ip:
+                raise urllib.error.URLError(f"DNS pinning blocked '{self.host}': {err}")
+            self._pinned_ips[(clean_host, port)] = target_ip
+
+        raw_sock = socket.create_connection((target_ip, port), self.timeout, self.source_address)
+        if self._tunnel_host:
+            self.sock = raw_sock
+            self._tunnel()
+        self.sock = self._context.wrap_socket(raw_sock, server_hostname=clean_host)
+
+
+class _PinnedHTTPSHandler(urllib.request.HTTPSHandler):
+    def __init__(self, context: ssl.SSLContext, pinned_ips: dict[tuple[str, int], str]) -> None:
+        super().__init__(context=context)
+        self._pinned_ips = pinned_ips
+
+    def https_open(self, req: urllib.request.Request):
+        return self.do_open(
+            lambda host, **kw: _PinnedHTTPSConnection(host, pinned_ips=self._pinned_ips, **kw),
+            req,
+            context=self._context,
+        )
+
+
 class _SafeHTTPSRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def __init__(self, pinned_ips: dict[tuple[str, int], str]) -> None:
+        super().__init__()
+        self._pinned_ips = pinned_ips
+
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         abs_url = urllib.parse.urljoin(req.full_url, newurl)
-        ok, err = validate_public_https_url(abs_url, resolve_dns=True)
+        ok, host_or_err, pinned_ip = _validate_and_resolve_public_https_url(abs_url, resolve_dns=True)
         if not ok:
-            raise urllib.error.URLError(f"Blocked unsafe redirect target '{abs_url}': {err}")
+            raise urllib.error.URLError(f"Blocked unsafe redirect target '{abs_url}': {host_or_err}")
+        parsed = urllib.parse.urlsplit(abs_url)
+        self._pinned_ips[(host_or_err, parsed.port or 443)] = pinned_ip
         return super().redirect_request(req, fp, code, msg, headers, abs_url)
 
 
 def _safe_https_get_json(url: str, timeout: float = 15.0) -> dict[str, Any]:
-    ok, err = validate_public_https_url(url, resolve_dns=True)
+    ok, host_or_err, pinned_ip = _validate_and_resolve_public_https_url(url, resolve_dns=True)
     if not ok:
-        raise ValueError(f"SSRF confinement blocked '{url}': {err}")
+        raise ValueError(f"SSRF confinement blocked '{url}': {host_or_err}")
+    parsed = urllib.parse.urlsplit(url.strip())
+    pinned_ips: dict[tuple[str, int], str] = {(host_or_err, parsed.port or 443): pinned_ip}
     ctx = ssl.create_default_context()
     opener = urllib.request.build_opener(
-        urllib.request.HTTPSHandler(context=ctx),
-        _SafeHTTPSRedirectHandler(),
+        urllib.request.ProxyHandler({}),
+        _PinnedHTTPSHandler(context=ctx, pinned_ips=pinned_ips),
+        _SafeHTTPSRedirectHandler(pinned_ips=pinned_ips),
     )
     req = urllib.request.Request(
         url,
         headers={
             "Accept": "application/json",
-            "User-Agent": "ArgonMesh-Gate/1.0 (+https://argonmesh.com)",
+            "User-Agent": f"ArgonMesh-Gate/{__version__} (+https://argonmesh.com)",
         },
         method="GET",
     )

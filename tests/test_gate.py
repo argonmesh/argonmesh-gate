@@ -6,6 +6,9 @@ import base64
 import json
 import pathlib
 import sys
+import time
+
+import pytest
 
 HERE = pathlib.Path(__file__).resolve().parent.parent
 if str(HERE) not in sys.path:
@@ -67,13 +70,18 @@ def _build_signed_ed25519_card() -> tuple[dict, dict]:
     return card, jwks
 
 
-def test_rfc8785_jcs_canonicalization():
+def test_rfc8785_jcs_canonicalization_and_float_formatting():
     sample = {"z": 1.0, "a": [True, None, -0.0], "m": "argon"}
     assert jcs_canonicalize(sample) == b'{"a":[true,null,0],"m":"argon","z":1}'
+    # HIGH-03: RFC 8785 §3.2.2.3 fixed decimal vs exponential boundaries
+    floats = [1e-6, 1e-7, 1.25e-6, 1.25e-7, 1e20, 9.999999999999999e20, 1e21, -1e-6, -1e-7, 4.50, 2e-3]
+    assert jcs_canonicalize(floats) == (
+        b"[0.000001,1e-7,0.00000125,1.25e-7,100000000000000000000,"
+        b"999999999999999900000,1e+21,-0.000001,-1e-7,4.5,0.002]"
+    )
 
 
 def test_rfc8032_ed25519_test_vector_1():
-    # RFC 8032 Section 7.1 TEST 1 (empty message)
     pk = ed25519_public_key_from_seed(TEST_ED_SEED)
     assert pk.hex() == "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
     sig = ed25519_sign(TEST_ED_SEED, b"")
@@ -100,6 +108,80 @@ def test_valid_cryptographic_ed25519_card_passes_verified():
     assert report.pqc_alg is None
     assert report.jwks_kids_matched == ["ed-v1"]
     assert report.findings == []
+
+
+def test_f11_multi_origin_authoritative_card_origin_passes_strict_v1():
+    card, jwks = _build_signed_ed25519_card()
+    # Re-sign with provider.url = https://argonmesh.com and supportedInterfaces on edge worker
+    unsigned = {k: v for k, v in card.items() if k != "signatures"}
+    unsigned["provider"] = {"organization": "ArgonMesh", "url": "https://argonmesh.com"}
+    ed_hdr = card["signatures"][0]["protected"]
+    payload_b64 = _b64url(jcs_canonicalize(unsigned))
+    ed_sig = _b64url(ed25519_sign(TEST_ED_SEED, f"{ed_hdr}.{payload_b64}".encode("ascii")))
+    multi_card = dict(unsigned, signatures=[{"protected": ed_hdr, "signature": ed_sig}])
+
+    report = audit_agent_card_dict(
+        multi_card,
+        target="https://argonmesh.com/.well-known/agent-card.json",
+        strict_v1=True,
+        jwks=jwks,
+    )
+    assert report.passed is True
+    assert not any(f.code == "A2A_ISSUER_DOMAIN_MISMATCH" for f in report.findings)
+
+
+def test_crit01_unprotected_header_validation_and_dlp_scan():
+    card, jwks = _build_signed_ed25519_card()
+    card["signatures"][0]["header"] = "not-an-object"
+    rep_bad_type = audit_agent_card_dict(card, strict_v1=True, jwks=jwks)
+    assert rep_bad_type.passed is False
+    assert any(f.code == "JWS_UNPROTECTED_HEADER_NOT_OBJECT" for f in rep_bad_type.findings)
+
+    card2, jwks2 = _build_signed_ed25519_card()
+    card2["signatures"][0]["header"] = {
+        "alg": "none",
+        "note": "sk-" + ("Z9x8" * 7),
+    }
+    rep_inj = audit_agent_card_dict(card2, strict_v1=True, jwks=jwks2)
+    codes = {f.code for f in rep_inj.findings}
+    assert rep_inj.passed is False
+    assert "JWS_FORBIDDEN_HEADER_PARAMETER" in codes
+    assert "DLP_SECRET_OPENAI_OR_SK_TOKEN" in codes
+
+
+def test_crit03_linear_redos_immunity_on_unclosed_system_tags():
+    card, jwks = _build_signed_ed25519_card()
+    card["description"] = "<system " * 25_000
+    t0 = time.perf_counter()
+    rep = audit_agent_card_dict(card, strict_v1=False, jwks=jwks)
+    elapsed = time.perf_counter() - t0
+    assert rep.passed is False
+    assert any(f.code == "DLP_HIDDEN_SYSTEM_TAG" for f in rep.findings)
+    assert elapsed < 0.25
+
+
+def test_crit04_and_med05_dos_bounds_and_depth_guard():
+    card, jwks = _build_signed_ed25519_card()
+    card_not_arr = dict(card, signatures={"protected": "x", "signature": "y"})
+    r1 = audit_agent_card_dict(card_not_arr, strict_v1=True, jwks=jwks)
+    assert not r1.passed
+    assert any(f.code == "JWS_SIGNATURES_NOT_ARRAY" for f in r1.findings)
+
+    card_flood = dict(card, signatures=card["signatures"] * 17)
+    r2 = audit_agent_card_dict(card_flood, strict_v1=True, jwks=jwks)
+    assert not r2.passed
+    assert any(f.code == "JWS_TOO_MANY_SIGNATURES" for f in r2.findings)
+
+    big_jwks = {"keys": [dict(jwks["keys"][0], kid=f"k-{i}") for i in range(35)]}
+    r3 = audit_agent_card_dict(card, strict_v1=True, jwks=big_jwks)
+    assert not r3.passed
+    assert any(f.code == "JWKS_TOO_MANY_KEYS" for f in r3.findings)
+
+    nested: dict = {"leaf": "ok"}
+    for _ in range(70):
+        nested = {"n": nested}
+    with pytest.raises(ValueError, match="Maximum JSON nesting depth exceeded"):
+        jcs_canonicalize(nested)
 
 
 def test_cwe347_forged_ed25519_bytes_rejected_critical():
@@ -173,10 +255,17 @@ def test_unverifiable_algorithm_downgrade_blocked():
     assert any(f.code == "JWS_UNVERIFIABLE_ALGORITHM" for f in report.findings)
 
 
-def test_ssrf_blocks_cloud_metadata_loopback_cgnat_and_v4mapped_v6():
+def test_ssrf_blocks_cloud_metadata_loopback_cgnat_v4mapped_v6_and_obfuscated_ipv4():
     for bad_url in (
         "http://argonmesh.com/.well-known/agent-card.json",
         "https://169.254.169.254/latest/meta-data/",
+        "https://0xa9.0xfe.0xa9.0xfe/latest/meta-data/",
+        "https://0xa9fea9fe/latest/meta-data/",
+        "https://0177.0.0.1/a2a",
+        "https://127.1/a2a",
+        "https://169.254.43518/a2a",
+        "https://[fd00:ec2::254]/latest/meta-data/",
+        "https://[fd00:0ec2:0:0:0:0:0:0254]/latest/meta-data/",
         "https://127.0.0.1:8080/a2a",
         "https://localhost/a2a",
         "https://10.0.0.8/internal",
@@ -224,7 +313,7 @@ def test_jwks_kid_mismatch_blocks_strict_pass():
     assert any(f.code == "JWKS_KID_NOT_FOUND" for f in report.findings)
 
 
-def test_cli_offline_audit_exit_zero_and_forged_exit_one(tmp_path: pathlib.Path, capsys):
+def test_cli_offline_audit_exit_zero_forged_exit_one_and_1mib_cap(tmp_path: pathlib.Path, capsys):
     card, jwks = _build_signed_ed25519_card()
     card_file = tmp_path / "agent-card.json"
     jwks_file = tmp_path / "jwks.json"
@@ -237,7 +326,6 @@ def test_cli_offline_audit_exit_zero_and_forged_exit_one(tmp_path: pathlib.Path,
     assert out["passed"] is True
     assert out["iq_score"] == 139
 
-    # Forged signature must exit 1
     card["signatures"][0]["signature"] = _b64url(b"\x99" * 64)
     card_file.write_text(json.dumps(card), encoding="utf-8")
     rc_bad = cli_main(["audit", str(card_file), "--jwks", str(jwks_file), "--strict-v1", "--format", "json"])
@@ -245,6 +333,12 @@ def test_cli_offline_audit_exit_zero_and_forged_exit_one(tmp_path: pathlib.Path,
     out_bad = json.loads(capsys.readouterr().out)
     assert out_bad["passed"] is False
     assert out_bad["tier"] == "Non-Conformant / Blocked"
+
+    huge_file = tmp_path / "huge-card.json"
+    huge_file.write_bytes(b" " * (1_048_577))
+    rc_huge = cli_main(["audit", str(huge_file)])
+    capsys.readouterr()
+    assert rc_huge == 2
 
 
 def test_cli_min_iq_threshold_enforced(tmp_path: pathlib.Path, capsys):
@@ -254,7 +348,6 @@ def test_cli_min_iq_threshold_enforced(tmp_path: pathlib.Path, capsys):
     card_file.write_text(json.dumps(card), encoding="utf-8")
     jwks_file.write_text(json.dumps(jwks), encoding="utf-8")
 
-    # Ed25519-only card scores IQ 139 -> passes --min-iq 120, fails --min-iq 145
     rc_pass = cli_main(["audit", str(card_file), "--jwks", str(jwks_file), "--strict-v1", "--min-iq", "120", "--format", "text"])
     out_pass = capsys.readouterr().out
     assert rc_pass == 0
@@ -269,7 +362,7 @@ def test_cli_min_iq_threshold_enforced(tmp_path: pathlib.Path, capsys):
 
 def test_cli_sarif_2_1_0_output_valid(tmp_path: pathlib.Path, capsys):
     card, jwks = _build_signed_ed25519_card()
-    card["signatures"][0]["signature"] = _b64url(b"\x11" * 64)  # forged -> CRITICAL
+    card["signatures"][0]["signature"] = _b64url(b"\x11" * 64)
     card_file = tmp_path / "agent-card.json"
     jwks_file = tmp_path / "jwks.json"
     sarif_file = tmp_path / "results.sarif"

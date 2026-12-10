@@ -1,31 +1,32 @@
-# ArgonMesh Gate (`argonmesh-gate`)
+# ArgonMesh Gate (`argonmesh-gate` · `v1.3.1`)
 
-[![ArgonMesh Gate](https://img.shields.io/badge/ArgonMesh_Gate-IQ_150%2F150_Hybrid_PQC-10b981?style=flat-square)](https://argonmesh.com/?scan=https%3A%2F%2Fargonmesh.com%2F.well-known%2Fagent-card.json)
+[![ArgonMesh Gate](https://img.shields.io/badge/ArgonMesh_Gate-v1.3.1_IQ_150%2F150_Hybrid_PQC-10b981?style=flat-square)](https://argonmesh.com/?scan=https%3A%2F%2Fargonmesh.com%2F.well-known%2Fagent-card.json)
 [![PyPI](https://img.shields.io/pypi/v/argonmesh-gate?style=flat-square&color=0ea5e9)](https://pypi.org/project/argonmesh-gate/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-38bdf8?style=flat-square)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B_Zero--Deps-0ea5e9?style=flat-square)](pyproject.toml)
 
-**ArgonMesh Gate** is a zero-dependency Python 3.10+ CLI, library, and composite GitHub Action that audits **Agent-to-Agent (`A2A v1.0.1`)** `/.well-known/agent-card.json` discovery documents in clean-room CI (`0` third-party packages, `0` telemetry) or over SSRF-confined public HTTPS.
+**ArgonMesh Gate (`v1.3.1`)** is a zero-dependency Python 3.10+ CLI, library, and composite GitHub Action that audits **Agent-to-Agent (`A2A v1.0.1`)** `/.well-known/agent-card.json` discovery documents and **`mcp.json` / VS Code JSONC** configurations in clean-room CI (`0` third-party packages, `0` telemetry) or over DNS-pinned, SSRF-confined public HTTPS.
 
 - **Web Console & Live Edge Scanner:** https://argonmesh.com/#workbench
 - **5-Second Browser `mcp.json` Auditor (Zero Server Upload):** https://argonmesh.com/index/#mcp-auditor
 - **Global MCP & A2A Security Index (Open Rubric v2.0.0):** https://argonmesh.com/index/
 - **Verified A2A & MCP Exchange:** https://argonmesh.com/exchange/
 - **Open Deterministic Scoring Rubric (`0` Pay-to-Score):** [RUBRIC.md](RUBRIC.md)
-- **Companion Full MCP Tool & Config Guard (`pip install "git+https://github.com/khoap1220-hue/mcp-tool-guard.git"` — PyPI release pending):** https://github.com/khoap1220-hue/mcp-tool-guard
+- **Standalone CWE-347 Adversarial JWS Test Vector Pack:** [`vectors/cwe347_adversarial_jws_vectors.json`](vectors/cwe347_adversarial_jws_vectors.json)
+- **Companion Full MCP Tool & Config Guard (`pip install argonmesh-mcp-guard` · `v1.0.0` live on PyPI):** https://github.com/khoap1220-hue/mcp-tool-guard
 
 ---
 
 ## What It Verifies (8 Dimensions · `IQ 0..150`)
 
 1. **`D1` Discovery & Schema Completeness:** Required A2A discovery fields (`name`, `description`, `skills[*].id/name`).
-2. **`D2` Public-HTTPS & SSRF Confinement:** Rejects `http://`, `localhost`, RFC1918 private networks, IPv6 loopback/link-local, cloud metadata IPs (`169.254.169.254`, `metadata.google.internal`), unsafe redirect hops, and `strict_v1` `provider.url` vs `supportedInterfaces[*].url` issuer mismatches.
-3. **`D3` Tool-Poisoning & Trojan-Source Defense:** Scans prose fields for prompt-override directives, injected `<system>` / `<tool_call>` tags, and Unicode bidi control characters (`U+202A..U+202E`, `U+2066..U+2069`).
-4. **`D4` Secret Leak DLP:** Blocks accidentally embedded API tokens (`sk-...`, `ghp_...`, `AKIA...`, PEM private keys) in AgentCard prose without false-positiving on base64url post-quantum signature blobs.
-5. **`D5` Classical RFC 8785 JCS Signature Verification (`RFC 8032`):** Performs full pure-Python cryptographic verification of detached RFC 8785 JSON Canonicalization Scheme (`JCS`) `EdDSA` (`Ed25519` 64-byte) signatures against JWKS (fail-closed `CWE-347` protection; rejects forged bytes, `alg: none`, and inline `jwk`/`jku`/`x5u`/`x5c` headers).
+2. **`D2` Public-HTTPS, DNS-Pinning & SSRF Confinement:** Rejects `http://`, `localhost`, RFC1918 private networks, CGNAT (`100.64.0.0/10`), obfuscated hex/octal/integer IPv4 (`0xa9.0xfe.0xa9.0xfe`, `0177.0.0.1`), IPv4-mapped IPv6, cloud metadata IPs (`169.254.169.254`, `fd00:ec2::254`, `metadata.google.internal`), unsafe redirect hops, and `strict_v1` `provider.url` issuer mismatches while supporting authoritative multi-origin AgentCard deployments.
+3. **`D3` Tool-Poisoning & Trojan-Source Defense:** Linear `O(N)` prose scan across all AgentCard fields (including unprotected JWS headers) for prompt-override directives, injected `<system>` / `<important>` / `<tool_call>` tags, and Unicode bidi control characters (`U+202A..U+202E`, `U+2066..U+2069`).
+4. **`D4` Secret Leak DLP:** Blocks accidentally embedded API tokens (`sk-...`, `ghp_...`, `AKIA...`, PEM private keys) in AgentCard prose and unprotected JWS headers without false-positiving on base64url post-quantum signature blobs.
+5. **`D5` Classical RFC 8785 JCS Signature Verification (`RFC 8032`):** Performs full pure-Python cryptographic verification of detached RFC 8785 JSON Canonicalization Scheme (`JCS`) `EdDSA` (`Ed25519` 64-byte) signatures against JWKS (fail-closed `CWE-347` protection; rejects forged bytes, `alg: none`, `b64: false`, signature floods `>16`, and protected/unprotected `jwk`/`jku`/`x5u`/`x5c` header injection).
 6. **`D6` Hybrid Post-Quantum Attestation (`NIST FIPS 205`):** Performs full pure-Python cryptographic verification of `SLH-DSA-SHA2-128f` (`17,088`-byte signature, ~`21.8 ms` stdlib verification) hybrid JWS envelopes against JWKS `AKP` keys (`0` third-party dependencies, `0` byte-length-only bypasses).
 7. **`D7` Protocol Capabilities & Input Modes:** Checks explicit `capabilities`, `defaultInputModes`, and `supportedInterfaces`.
-8. **`D8` JWKS Key-ID (`kid`) & Algorithm Cross-Binding:** Verifies every detached signature `kid` and `alg` against `/.well-known/jwks.json`.
+8. **`D8` JWKS Key-ID (`kid`) & Algorithm Cross-Binding:** Verifies every detached signature `kid` and `alg` against `/.well-known/jwks.json` (bounded to `<= 32` keys).
 
 ---
 
@@ -69,19 +70,19 @@ You can also probe a live production domain post-deploy and upload **SARIF 2.1.0
 ## Local CLI Usage
 
 ```bash
-# 0. Install from PyPI (0 external dependencies)
+# 0. Install v1.3.1 from PyPI (0 external dependencies)
 pip install argonmesh-gate
 
-# 1. Offline clean-room A2A AgentCard audit (0 network calls)
+# 1. Offline clean-room A2A AgentCard audit (0 network calls, 1 MiB bounded)
 argonmesh-gate audit .well-known/agent-card.json --jwks .well-known/jwks.json --strict-v1
 
 # 2. Offline MCP config audit (JSON & VS Code JSONC, SARIF 2.1.0 + auto-hardened output)
 argonmesh-gate audit-mcp .cursor/mcp.json --sarif-file mcp-audit.sarif --harden-out mcp.hardened.json
 
-# 3. Live SSRF-confined HTTPS probe + JSON or Markdown badge output
+# 3. Live DNS-pinned SSRF-confined HTTPS probe + JSON or Markdown badge output
 argonmesh-gate probe argonmesh.com --strict-v1 --format markdown
 
-# 4. Run unit test suite (including CWE-347 forged Ed25519/SLH-DSA & 26-vector MCP corpus)
+# 4. Run unit test suite (including 10-vector standalone CWE-347 JWS pack & 45+ vector MCP corpus)
 python -B -m pytest -q
 ```
 

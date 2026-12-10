@@ -1,11 +1,13 @@
 """ArgonMesh Gate — Zero-Dependency A2A v1.0.1, MCP Config & Hybrid Post-Quantum Conformance Verifier."""
 
-from .mcp_auditor import (
+__version__ = "1.3.1"
+
+from .mcp_auditor import (  # noqa: E402
     McpAuditReport,
     audit_mcp_config_text,
     strip_jsonc_comments_and_trailing_commas,
 )
-from .verifier import (
+from .verifier import (  # noqa: E402
     AuditFinding,
     AuditReport,
     audit_agent_card_dict,
@@ -14,7 +16,6 @@ from .verifier import (
     validate_public_https_url,
 )
 
-__version__ = "1.3.0"
 __all__ = [
     "__version__",
     "AuditFinding",

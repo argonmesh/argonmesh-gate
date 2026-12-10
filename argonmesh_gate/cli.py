@@ -11,6 +11,19 @@ from . import __version__
 from .mcp_auditor import McpAuditReport, audit_mcp_config_text
 from .verifier import AuditFinding, AuditReport, audit_agent_card_dict, probe_live_agent_card
 
+MAX_LOCAL_FILE_BYTES = 1_048_576  # 1 MiB
+
+
+def _read_local_text_bounded(path: pathlib.Path, max_bytes: int = MAX_LOCAL_FILE_BYTES) -> str:
+    st = path.stat()
+    if st.st_size > max_bytes:
+        raise ValueError(f"File '{path}' ({st.st_size} bytes) exceeds {max_bytes}-byte (1 MiB) safety limit")
+    with path.open("rb") as fh:
+        raw = fh.read(max_bytes + 1)
+    if len(raw) > max_bytes:
+        raise ValueError(f"File '{path}' exceeds {max_bytes}-byte (1 MiB) safety limit")
+    return raw.decode("utf-8")
+
 
 def _render_sarif(report: AuditReport) -> str:
     """Render valid SARIF 2.1.0 JSON for GitHub Code Scanning / Security Tab."""
@@ -173,7 +186,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "audit-mcp":
         try:
             mcp_path = pathlib.Path(args.path)
-            mcp_report = audit_mcp_config_text(mcp_path.read_text(encoding="utf-8"), target=mcp_path.as_posix())
+            mcp_report = audit_mcp_config_text(_read_local_text_bounded(mcp_path), target=mcp_path.as_posix())
         except Exception as exc:
             print(f"[ArgonMesh Gate] ERROR: {exc}", file=sys.stderr)
             return 2
@@ -189,6 +202,7 @@ def main(argv: list[str] | None = None) -> int:
                 )
             )
             mcp_report.passed = False
+            mcp_report.grade = f"{mcp_report.grade} (Blocked < {args.min_score})"
 
         if args.sarif_file:
             sp = pathlib.Path(args.sarif_file)
@@ -206,8 +220,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "audit":
             card_path = pathlib.Path(args.path)
-            card_doc = json.loads(card_path.read_text(encoding="utf-8"))
-            jwks_doc = json.loads(pathlib.Path(args.jwks).read_text(encoding="utf-8")) if args.jwks else None
+            card_doc = json.loads(_read_local_text_bounded(card_path))
+            jwks_doc = json.loads(_read_local_text_bounded(pathlib.Path(args.jwks))) if args.jwks else None
             report = audit_agent_card_dict(
                 card_doc,
                 target=card_path.as_posix(),

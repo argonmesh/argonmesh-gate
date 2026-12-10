@@ -53,12 +53,22 @@ runs:
         set -euo pipefail
         ARGS=()
         BASE_NAME="$(basename "$INPUT_TARGET" | tr '[:upper:]' '[:lower:]')"
-        if [[ "$INPUT_MODE" == "mcp" ]] || [[ "$INPUT_MODE" == "auto" && ( "$BASE_NAME" == *mcp*.json || "$BASE_NAME" == *claude_desktop_config*.json ) ]]; then
+        if [[ "$INPUT_TARGET" =~ ^https?:// ]]; then
+          MODE="probe"
+          if [[ "$INPUT_STRICT" == "true" ]]; then
+            ARGS+=("--strict-v1")
+          else
+            ARGS+=("--no-strict-v1")
+          fi
+          if [[ -n "$INPUT_MIN_IQ" && "$INPUT_MIN_IQ" != "0" ]]; then
+            ARGS+=("--min-iq" "$INPUT_MIN_IQ")
+          fi
+        elif [[ "$INPUT_MODE" == "mcp" ]] || [[ "$INPUT_MODE" == "auto" && ( "$BASE_NAME" == *mcp*.json* || "$BASE_NAME" == *claude_desktop_config*.json* || "$BASE_NAME" == ".claude.json" ) ]]; then
           MODE="audit-mcp"
           if [[ -n "$INPUT_MIN_IQ" && "$INPUT_MIN_IQ" != "0" ]]; then
             ARGS+=("--min-score" "$INPUT_MIN_IQ")
           fi
-        elif [[ "$INPUT_TARGET" =~ ^https?:// ]] || [[ ! -f "$INPUT_TARGET" && "$INPUT_TARGET" == *.* && "$INPUT_TARGET" != *.json ]]; then
+        elif [[ "$INPUT_MODE" != "agent-card" && ! -f "$INPUT_TARGET" && "$INPUT_TARGET" == *.* && "$INPUT_TARGET" != *.json* ]]; then
           MODE="probe"
           if [[ "$INPUT_STRICT" == "true" ]]; then
             ARGS+=("--strict-v1")
@@ -70,7 +80,7 @@ runs:
           fi
         else
           MODE="audit"
-          if [[ -n "$INPUT_JWKS" && -f "$INPUT_JWKS" ]]; then
+          if [[ -n "$INPUT_JWKS" ]]; then
             ARGS+=("--jwks" "$INPUT_JWKS")
           fi
           if [[ "$INPUT_STRICT" == "true" ]]; then
@@ -83,4 +93,4 @@ runs:
         if [[ -n "$INPUT_SARIF_FILE" ]]; then
           ARGS+=("--sarif-file" "$INPUT_SARIF_FILE")
         fi
-        python3 -B -m argonmesh_gate "$MODE" "$INPUT_TARGET" "${ARGS[@]}" --format "$INPUT_FORMAT"
+        python3 -B -m argonmesh_gate "$MODE" "$INPUT_TARGET" ${ARGS[@]+"${ARGS[@]}"} --format "$INPUT_FORMAT"
