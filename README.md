@@ -1,6 +1,7 @@
 # ArgonMesh Gate (`argonmesh-gate`)
 
 [![ArgonMesh Gate](https://img.shields.io/badge/ArgonMesh_Gate-IQ_150%2F150_Hybrid_PQC-10b981?style=flat-square)](https://argonmesh.com/?scan=https%3A%2F%2Fargonmesh.com%2F.well-known%2Fagent-card.json)
+[![PyPI](https://img.shields.io/pypi/v/argonmesh-gate?style=flat-square&color=0ea5e9)](https://pypi.org/project/argonmesh-gate/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-38bdf8?style=flat-square)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B_Zero--Deps-0ea5e9?style=flat-square)](pyproject.toml)
 
@@ -68,17 +69,17 @@ You can also probe a live production domain post-deploy and upload **SARIF 2.1.0
 ## Local CLI Usage
 
 ```bash
-# 0. Install directly from GitHub source (0 external dependencies; PyPI Trusted Publisher pending)
-pip install "git+https://github.com/argonmesh/argonmesh-gate.git"
+# 0. Install from PyPI (0 external dependencies)
+pip install argonmesh-gate
 
-# 1. Offline clean-room audit (0 network calls)
-python -m argonmesh_gate audit .well-known/agent-card.json --jwks .well-known/jwks.json --strict-v1
+# 1. Offline clean-room A2A AgentCard audit (0 network calls)
+argonmesh-gate audit .well-known/agent-card.json --jwks .well-known/jwks.json --strict-v1
 
 # 2. Offline MCP config audit (JSON & VS Code JSONC, SARIF 2.1.0 + auto-hardened output)
-python -m argonmesh_gate audit-mcp .cursor/mcp.json --sarif-file mcp-audit.sarif --harden-out mcp.hardened.json
+argonmesh-gate audit-mcp .cursor/mcp.json --sarif-file mcp-audit.sarif --harden-out mcp.hardened.json
 
 # 3. Live SSRF-confined HTTPS probe + JSON or Markdown badge output
-python -m argonmesh_gate probe argonmesh.com --strict-v1 --format markdown
+argonmesh-gate probe argonmesh.com --strict-v1 --format markdown
 
 # 4. Run unit test suite (including CWE-347 forged Ed25519/SLH-DSA & 26-vector MCP corpus)
 python -B -m pytest -q
