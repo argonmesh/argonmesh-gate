@@ -12,6 +12,14 @@ from typing import Any
 
 from . import __version__
 from .mcp_auditor import McpAuditReport, audit_mcp_config_text, strip_jsonc_comments_and_trailing_commas
+from .receipts import (
+    build_ed25519_jwk,
+    compute_payload_sha256,
+    create_fulfillment_receipt,
+    create_quote_lock,
+    verify_fulfillment_receipt,
+    verify_quote_lock,
+)
 from .verifier import AuditFinding, AuditReport, audit_agent_card_dict, probe_live_agent_card
 
 MAX_LOCAL_FILE_BYTES = 1_048_576  # 1 MiB
@@ -805,7 +813,155 @@ def main(argv: list[str] | None = None) -> int:
     p_scan.add_argument("--sarif-file", default="", help="Optional path to write combined SARIF 2.1.0 output")
     p_scan.add_argument("--step-summary", default="", help="Optional path to write Markdown Security Summary (auto-uses $GITHUB_STEP_SUMMARY)")
 
+    p_rcpt = sub.add_parser("verify-receipt", help="Verify a signed B2A2A2C Proof-of-Fulfillment receipt (RFC 8785 + Ed25519)")
+    p_rcpt.add_argument("path", help="Path to signed fulfillment-receipt JSON file")
+    p_rcpt.add_argument("--jwks", required=True, help="Path to issuer jwks.json containing the Ed25519 public key")
+    p_rcpt.add_argument("--expect-request-sha256", default="", help="Optional expected sha256:<hex> of request payload")
+    p_rcpt.add_argument("--expect-response-sha256", default="", help="Optional expected sha256:<hex> of response payload")
+    p_rcpt.add_argument("--max-sla-ms", type=int, default=None, help="Optional maximum allowed SLA latency in milliseconds")
+    p_rcpt.add_argument("--format", choices=("text", "json"), default="text")
+
+    p_quote = sub.add_parser("verify-quote", help="Verify a signed B2A2A2C Quote-Lock TTL artifact (RFC 8785 + Ed25519)")
+    p_quote.add_argument("path", help="Path to signed quote-lock JSON file")
+    p_quote.add_argument("--jwks", required=True, help="Path to seller jwks.json containing the Ed25519 public key")
+    p_quote.add_argument("--max-budget-minor", type=int, default=None, help="Optional max allowed total_price_minor ceiling")
+    p_quote.add_argument("--format", choices=("text", "json"), default="text")
+
+    p_kg = sub.add_parser("keygen", help="Generate a new RFC 8032 Ed25519 signing seed & public JWKS file")
+    p_kg.add_argument("--kid", default="argonmesh-ed25519-1", help="Key ID (kid) for JWKS")
+    p_kg.add_argument("--seed-out", required=True, help="Output path for 32-byte hex private seed (keep secret)")
+    p_kg.add_argument("--jwks-out", required=True, help="Output path for public jwks.json")
+
+    p_sr = sub.add_parser("sign-receipt", help="Sign a B2A2A2C Proof-of-Fulfillment receipt JSON using an Ed25519 seed")
+    p_sr.add_argument("input", help="Path to unsigned receipt JSON fields")
+    p_sr.add_argument("--seed-file", required=True, help="Path to 64-hex-char Ed25519 private seed file")
+    p_sr.add_argument("--kid", required=True, help="Key ID (kid) matching jwks.json")
+    p_sr.add_argument("--out", required=True, help="Output path for signed receipt JSON")
+
+    p_sq = sub.add_parser("sign-quote", help="Sign a B2A2A2C Quote-Lock TTL JSON using an Ed25519 seed")
+    p_sq.add_argument("input", help="Path to unsigned quote-lock JSON fields")
+    p_sq.add_argument("--seed-file", required=True, help="Path to 64-hex-char Ed25519 private seed file")
+    p_sq.add_argument("--kid", required=True, help="Key ID (kid) matching jwks.json")
+    p_sq.add_argument("--out", required=True, help="Output path for signed quote-lock JSON")
+
     args = parser.parse_args(raw_argv)
+
+    if args.command == "keygen":
+        import secrets
+
+        seed32 = secrets.token_bytes(32)
+        jwks_doc = {"keys": [build_ed25519_jwk(seed32, kid=args.kid)]}
+        sp = pathlib.Path(args.seed_out)
+        jp = pathlib.Path(args.jwks_out)
+        sp.parent.mkdir(parents=True, exist_ok=True)
+        jp.parent.mkdir(parents=True, exist_ok=True)
+        sp.write_text(seed32.hex() + "\n", encoding="utf-8")
+        jp.write_text(json.dumps(jwks_doc, indent=2) + "\n", encoding="utf-8")
+        print(f"[ArgonMesh Gate] keygen OK | kid={args.kid} | jwks={jp.as_posix()}")
+        return 0
+
+    if args.command == "sign-receipt":
+        try:
+            src = json.loads(_read_local_text_bounded(pathlib.Path(args.input)))
+            seed32 = bytes.fromhex(_read_local_text_bounded(pathlib.Path(args.seed_file)).strip())
+            req_h = src.get("request_sha256") or compute_payload_sha256(src.get("request", {}))
+            resp_h = src.get("response_sha256") or compute_payload_sha256(src.get("response", {}))
+            signed = create_fulfillment_receipt(
+                receipt_id=str(src["receipt_id"]),
+                seller_agent=str(src["seller_agent"]),
+                buyer_agent=str(src["buyer_agent"]),
+                resource_url=str(src["resource_url"]),
+                payment_ref=str(src["payment_ref"]),
+                amount_minor=src["amount_minor"],
+                currency=str(src.get("currency", "USDC")),
+                request_sha256=str(req_h),
+                response_sha256=str(resp_h),
+                sla_latency_ms=src["sla_latency_ms"],
+                verdict=str(src["verdict"]),
+                seed32=seed32,
+                kid=args.kid,
+                quote_id=src.get("quote_id"),
+                issued_at_utc=src.get("issued_at_utc"),
+            )
+            op = pathlib.Path(args.out)
+            op.parent.mkdir(parents=True, exist_ok=True)
+            op.write_text(json.dumps(signed, indent=2) + "\n", encoding="utf-8")
+            print(f"[ArgonMesh Gate] sign-receipt OK | id={signed['receipt_id']} | out={op.as_posix()}")
+            return 0
+        except Exception as exc:
+            print(f"[ArgonMesh Gate] ERROR: {exc}", file=sys.stderr)
+            return 2
+
+    if args.command == "sign-quote":
+        try:
+            src = json.loads(_read_local_text_bounded(pathlib.Path(args.input)))
+            seed32 = bytes.fromhex(_read_local_text_bounded(pathlib.Path(args.seed_file)).strip())
+            signed = create_quote_lock(
+                quote_id=str(src["quote_id"]),
+                seller_agent=str(src["seller_agent"]),
+                sku_or_skill=str(src["sku_or_skill"]),
+                quantity=src["quantity"],
+                unit_price_minor=src["unit_price_minor"],
+                currency=str(src.get("currency", "USDC")),
+                inventory_hold_id=str(src["inventory_hold_id"]),
+                ttl_seconds=src["ttl_seconds"],
+                seed32=seed32,
+                kid=args.kid,
+                buyer_cohort_hash=src.get("buyer_cohort_hash"),
+                issued_at_utc=src.get("issued_at_utc"),
+            )
+            op = pathlib.Path(args.out)
+            op.parent.mkdir(parents=True, exist_ok=True)
+            op.write_text(json.dumps(signed, indent=2) + "\n", encoding="utf-8")
+            print(f"[ArgonMesh Gate] sign-quote OK | id={signed['quote_id']} | out={op.as_posix()}")
+            return 0
+        except Exception as exc:
+            print(f"[ArgonMesh Gate] ERROR: {exc}", file=sys.stderr)
+            return 2
+
+    if args.command == "verify-receipt":
+        try:
+            doc = json.loads(_read_local_text_bounded(pathlib.Path(args.path)))
+            jwks_doc = json.loads(_read_local_text_bounded(pathlib.Path(args.jwks)))
+        except Exception as exc:
+            print(f"[ArgonMesh Gate] ERROR: {exc}", file=sys.stderr)
+            return 2
+        res = verify_fulfillment_receipt(
+            doc,
+            jwks=jwks_doc,
+            expected_request_sha256=args.expect_request_sha256 or None,
+            expected_response_sha256=args.expect_response_sha256 or None,
+            max_sla_ms=args.max_sla_ms,
+        )
+        if args.format == "json":
+            print(json.dumps(res.to_dict(), indent=2))
+        else:
+            status_lbl = "PASS" if res.valid else "FAIL"
+            print(f"[ArgonMesh Gate] verify-receipt {status_lbl} | id={res.artifact_id} | kid={res.kid} | digest={res.digest_sha256}")
+            for err in res.errors:
+                print(f"  - {err}")
+        return 0 if res.valid else 1
+
+    if args.command == "verify-quote":
+        try:
+            doc = json.loads(_read_local_text_bounded(pathlib.Path(args.path)))
+            jwks_doc = json.loads(_read_local_text_bounded(pathlib.Path(args.jwks)))
+        except Exception as exc:
+            print(f"[ArgonMesh Gate] ERROR: {exc}", file=sys.stderr)
+            return 2
+        res = verify_quote_lock(
+            doc,
+            jwks=jwks_doc,
+            max_allowed_total_minor=args.max_budget_minor,
+        )
+        if args.format == "json":
+            print(json.dumps(res.to_dict(), indent=2))
+        else:
+            status_lbl = "PASS" if res.valid else "FAIL"
+            print(f"[ArgonMesh Gate] verify-quote {status_lbl} | id={res.artifact_id} | kid={res.kid} | digest={res.digest_sha256}")
+            for err in res.errors:
+                print(f"  - {err}")
+        return 0 if res.valid else 1
 
     if args.command == "scan-repo":
         return _run_scan_repo(args)

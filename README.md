@@ -1,11 +1,11 @@
-# ArgonMesh Gate (`argonmesh-gate` · `v1.3.2`)
+# ArgonMesh Gate (`argonmesh-gate` · `v1.4.0`)
 
-[![ArgonMesh Gate](https://img.shields.io/badge/ArgonMesh_Gate-v1.3.2_IQ_150%2F150_Hybrid_PQC-10b981?style=flat-square)](https://argonmesh.com/?scan=https%3A%2F%2Fargonmesh.com%2F.well-known%2Fagent-card.json)
+[![ArgonMesh Gate](https://img.shields.io/badge/ArgonMesh_Gate-v1.4.0_IQ_150%2F150_Hybrid_PQC-10b981?style=flat-square)](https://argonmesh.com/?scan=https%3A%2F%2Fargonmesh.com%2F.well-known%2Fagent-card.json)
 [![PyPI](https://img.shields.io/pypi/v/argonmesh-gate?style=flat-square&color=0ea5e9)](https://pypi.org/project/argonmesh-gate/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-38bdf8?style=flat-square)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B_Zero--Deps-0ea5e9?style=flat-square)](pyproject.toml)
 
-**ArgonMesh Gate (`v1.3.2`)** is a zero-dependency Python 3.10+ CLI, library, `pre-commit` hook, and composite GitHub Action that audits **Agent-to-Agent (`A2A v1.0.1`)** `/.well-known/agent-card.json` discovery documents and **`mcp.json` / VS Code JSONC** configurations in clean-room CI (`0` third-party packages, `0` telemetry) or over DNS-pinned, SSRF-confined public HTTPS.
+**ArgonMesh Gate (`v1.4.0`)** is a zero-dependency Python 3.10+ CLI, library, `pre-commit` hook, and composite GitHub Action that audits **Agent-to-Agent (`A2A v1.0.1`)** `/.well-known/agent-card.json` discovery documents, **`mcp.json` / VS Code JSONC** configurations, and **B2A2A2C signed fulfillment receipts & quote locks** (`argonmesh.fulfillment-receipt/1`, `argonmesh.quote-lock/1`) in clean-room CI (`0` third-party packages, `0` telemetry) or over DNS-pinned, SSRF-confined public HTTPS.
 
 ## Quick Drop-In: `pre-commit` (5 Lines) & GitHub Action PR Summary
 
@@ -14,7 +14,7 @@
 ```yaml
 repos:
   - repo: https://github.com/argonmesh/argonmesh-gate
-    rev: v1.3.2
+    rev: v1.4.0
     hooks:
       - id: argonmesh-gate-auto # or `argonmesh-gate-mcp` for staged *mcp*.json files
 ```
@@ -80,7 +80,7 @@ Explicitly target an AgentCard or probe a live production domain post-deploy and
 ## Local CLI Usage
 
 ```bash
-# 0. Install v1.3.2 from PyPI (0 external dependencies)
+# 0. Install v1.4.0 from PyPI (0 external dependencies)
 pip install argonmesh-gate
 
 # 1. Zero-config repository auto-scan (discovers agent-card.json + .cursor/.vscode/mcp.json)
@@ -97,9 +97,29 @@ argonmesh-gate audit-mcp .cursor/mcp.json --sarif-file mcp-audit.sarif --harden-
 # 4. Live DNS-pinned SSRF-confined HTTPS probe + JSON or Markdown badge output
 argonmesh-gate probe argonmesh.com --strict-v1 --format markdown
 
-# 5. Run unit test suite (CWE-347 JWS pack, 45+ MCP corpus, pre-commit & scan-repo summary tests)
+# 5. B2A2A2C Signed Fulfillment Receipts & Quote Locks (RFC 8785 JCS + RFC 8032 Ed25519, 0 deps)
+argonmesh-gate keygen --kid seller-2026-ed25519 --private-out seller.key.json --jwks-out seller.jwks.json
+argonmesh-gate sign-quote --key seller.key.json --out quote.json \
+  --quote-id qt-001 --seller-id did:web:seller.example --buyer-id did:web:buyer.example \
+  --sku api-audit-v1 --quantity 1 --unit-price-minor 20000 --currency USDC --network eip155:8453 --ttl-seconds 60
+argonmesh-gate verify-quote quote.json --jwks seller.jwks.json --max-total-minor 50000
+
+argonmesh-gate sign-receipt --key seller.key.json --out receipt.json \
+  --receipt-id rc-001 --seller-id did:web:seller.example --buyer-id did:web:buyer.example \
+  --payment-ref 0xabc123 --network eip155:8453 --asset USDC --amount-minor 20000 \
+  --payload-sha256 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 --status fulfilled
+argonmesh-gate verify-receipt receipt.json --jwks seller.jwks.json \
+  --expected-payload-sha256 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+
+# 6. Run unit test suite (CWE-347 JWS pack, 45+ MCP corpus, receipts/quote-lock & scan-repo tests)
 python -B -m pytest -q
 ```
+
+### Signed Commerce Artifacts (`v1.4.0` · Non-Custodial)
+
+- **`argonmesh.fulfillment-receipt/1`**: Detached RFC 8785 JCS + RFC 8032 Ed25519 proof binding seller, buyer, `payment_ref`, integer minor-unit amount (`SPEC_CLASS_09`, no floats), and `payload_sha256` delivery digest. Rejects `jwk`/`jku`/`x5u`/`x5c` header injection and `alg != EdDSA`.
+- **`argonmesh.quote-lock/1`**: Signed integer price lock with `expires_at` TTL enforcement and optional `--max-total-minor` buyer budget verification.
+- Designed to compose independently with [`argonmesh-proxy`](https://github.com/argonmesh/argonmesh-proxy) (runtime mandate firewall) and [`a2a-live-node`](https://github.com/khoap1220-hue/a2a-live-node) (behavioral trust notary).
 
 ---
 
