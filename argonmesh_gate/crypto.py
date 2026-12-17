@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-from collections.abc import Sequence
 from typing import Any
 
 # ─── 1. RFC 8032 Ed25519 (Pure Python Stdlib) ────────────────────────────────

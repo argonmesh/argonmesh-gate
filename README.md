@@ -5,7 +5,12 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-38bdf8?style=flat-square)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B_Zero--Deps-0ea5e9?style=flat-square)](pyproject.toml)
 
-**ArgonMesh Gate (`v1.5.0`)** is a zero-dependency Python 3.10+ CLI, library, `pre-commit` hook, and composite GitHub Action that audits **Agent-to-Agent (`A2A v1.0.1`)** `/.well-known/agent-card.json` discovery documents, **`mcp.json` / VS Code JSONC** configurations, **live `x402 v2` payment endpoints** (`probe-x402`), **`argonmesh-proxy v1.2.0+` SHA-256 hash-chained JSONL audit logs** (`verify-audit-log`), and **B2A2A2C signed fulfillment receipts & quote locks** (`argonmesh.fulfillment-receipt/1`, `argonmesh.quote-lock/1`) in clean-room CI (`0` third-party packages, `0` telemetry) or over DNS-pinned, SSRF-confined public HTTPS.
+AI agents with raw wallets & unsigned cards are one prompt-injection away from draining funds — **`argonmesh-gate v1.5.0`** probes live `x402 v2` endpoints, audits `mcp.json`/A2A AgentCards, and verifies Ed25519 receipts & proxy audit chains with **0 dependencies** (`0` third-party packages, `0` telemetry).
+Runs as a Python 3.10+ CLI, library, `pre-commit` hook, and composite GitHub Action in clean-room CI or over DNS-pinned, SSRF-confined public HTTPS.
+
+```bash
+pip install argonmesh-gate==1.5.0 && argonmesh-gate probe-x402 https://a2a-live-node.khoap1220.workers.dev/x402/testnet/audit --verify-notary
+```
 
 ## Quick Drop-In: `pre-commit` (5 Lines) & GitHub Action PR Summary
 
@@ -81,7 +86,7 @@ Explicitly target an AgentCard or probe a live production domain post-deploy and
 
 ```bash
 # 0. Install v1.5.0 from PyPI (0 external dependencies)
-pip install argonmesh-gate
+pip install argonmesh-gate==1.5.0
 
 # 1. Zero-config repository auto-scan (discovers agent-card.json + .cursor/.vscode/mcp.json)
 argonmesh-gate scan-repo

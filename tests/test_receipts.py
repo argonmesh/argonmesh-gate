@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import base64
-from datetime import datetime, timedelta, timezone
 import json
 import pathlib
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 
 from argonmesh_gate.cli import main as cli_main
 from argonmesh_gate.receipts import (
