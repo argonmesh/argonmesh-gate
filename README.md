@@ -98,18 +98,43 @@ argonmesh-gate audit-mcp .cursor/mcp.json --sarif-file mcp-audit.sarif --harden-
 argonmesh-gate probe argonmesh.com --strict-v1 --format markdown
 
 # 5. B2A2A2C Signed Fulfillment Receipts & Quote Locks (RFC 8785 JCS + RFC 8032 Ed25519, 0 deps)
-argonmesh-gate keygen --kid seller-2026-ed25519 --private-out seller.key.json --jwks-out seller.jwks.json
-argonmesh-gate sign-quote --key seller.key.json --out quote.json \
-  --quote-id qt-001 --seller-id did:web:seller.example --buyer-id did:web:buyer.example \
-  --sku api-audit-v1 --quantity 1 --unit-price-minor 20000 --currency USDC --network eip155:8453 --ttl-seconds 60
-argonmesh-gate verify-quote quote.json --jwks seller.jwks.json --max-total-minor 50000
+argonmesh-gate keygen --kid seller-2026-ed25519 --seed-out seller.seed.hex --jwks-out seller.jwks.json
 
-argonmesh-gate sign-receipt --key seller.key.json --out receipt.json \
-  --receipt-id rc-001 --seller-id did:web:seller.example --buyer-id did:web:buyer.example \
-  --payment-ref 0xabc123 --network eip155:8453 --asset USDC --amount-minor 20000 \
-  --payload-sha256 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 --status fulfilled
+cat << 'EOF' > quote-input.json
+{
+  "quote_id": "qt-001",
+  "seller_agent": "did:web:seller.example",
+  "sku_or_skill": "api-audit-v1",
+  "quantity": 1,
+  "unit_price_minor": 20000,
+  "currency": "USDC",
+  "inventory_hold_id": "hold-001",
+  "ttl_seconds": 60
+}
+EOF
+argonmesh-gate sign-quote quote-input.json --seed-file seller.seed.hex --kid seller-2026-ed25519 --out quote.json
+argonmesh-gate verify-quote quote.json --jwks seller.jwks.json --max-budget-minor 50000
+
+cat << 'EOF' > receipt-input.json
+{
+  "receipt_id": "rc-001",
+  "seller_agent": "did:web:seller.example",
+  "buyer_agent": "did:web:buyer.example",
+  "resource_url": "https://seller.example/x402/audit",
+  "payment_ref": "eip155:8453:0xabc123",
+  "amount_minor": 20000,
+  "currency": "USDC",
+  "request_sha256": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "response_sha256": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "sla_latency_ms": 120,
+  "verdict": "FULFILLED"
+}
+EOF
+argonmesh-gate sign-receipt receipt-input.json --seed-file seller.seed.hex --kid seller-2026-ed25519 --out receipt.json
 argonmesh-gate verify-receipt receipt.json --jwks seller.jwks.json \
-  --expected-payload-sha256 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+  --expect-request-sha256 sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 \
+  --expect-response-sha256 sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 \
+  --max-sla-ms 500
 
 # 6. Run unit test suite (CWE-347 JWS pack, 45+ MCP corpus, receipts/quote-lock & scan-repo tests)
 python -B -m pytest -q
@@ -117,8 +142,8 @@ python -B -m pytest -q
 
 ### Signed Commerce Artifacts (`v1.4.0` · Non-Custodial)
 
-- **`argonmesh.fulfillment-receipt/1`**: Detached RFC 8785 JCS + RFC 8032 Ed25519 proof binding seller, buyer, `payment_ref`, integer minor-unit amount (`SPEC_CLASS_09`, no floats), and `payload_sha256` delivery digest. Rejects `jwk`/`jku`/`x5u`/`x5c` header injection and `alg != EdDSA`.
-- **`argonmesh.quote-lock/1`**: Signed integer price lock with `expires_at` TTL enforcement and optional `--max-total-minor` buyer budget verification.
+- **`argonmesh.fulfillment-receipt/1`**: Detached RFC 8785 JCS + RFC 8032 Ed25519 proof binding seller, buyer, `payment_ref`, integer minor-unit amount (`SPEC_CLASS_09`, no floats), and `request_sha256` / `response_sha256` delivery digests. Rejects `jwk`/`jku`/`x5u`/`x5c` header injection and `alg != EdDSA`.
+- **`argonmesh.quote-lock/1`**: Signed integer price lock with `expires_at` TTL enforcement and optional `--max-budget-minor` buyer budget verification.
 - Designed to compose independently with [`argonmesh-proxy`](https://github.com/argonmesh/argonmesh-proxy) (runtime mandate firewall) and [`a2a-live-node`](https://github.com/khoap1220-hue/a2a-live-node) (behavioral trust notary).
 
 ---
