@@ -4,15 +4,15 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "argonmesh-gate"
-version = "1.4.0"
-description = "Zero-dependency A2A v1.0.1, MCP Config (mcp.json/JSONC), Hybrid Post-Quantum (Ed25519 + SLH-DSA) CI gate & B2A2A2C Ed25519 receipt/quote-lock verifier."
+version = "1.5.0"
+description = "Zero-dependency A2A v1.0.1, MCP Config (mcp.json/JSONC), x402 v2 Conformance Prober, Hybrid Post-Quantum (Ed25519 + SLH-DSA) CI gate & B2A2A2C Ed25519 receipt/audit-chain verifier."
 readme = "README.md"
 requires-python = ">=3.10"
 license = {text = "MIT"}
 authors = [
   {name = "Khoa Phan", email = "khoa@khoaphan.dev"},
 ]
-keywords = ["a2a", "mcp", "post-quantum", "slh-dsa", "ed25519", "jcs", "agent-card", "security"]
+keywords = ["a2a", "mcp", "x402", "post-quantum", "slh-dsa", "ed25519", "jcs", "agent-card", "security"]
 classifiers = [
   "Development Status :: 5 - Production/Stable",
   "Intended Audience :: Developers",

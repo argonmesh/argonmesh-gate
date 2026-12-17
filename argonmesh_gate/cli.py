@@ -21,6 +21,7 @@ from .receipts import (
     verify_quote_lock,
 )
 from .verifier import AuditFinding, AuditReport, audit_agent_card_dict, probe_live_agent_card
+from .x402_prober import probe_x402_endpoint, verify_proxy_audit_log
 
 MAX_LOCAL_FILE_BYTES = 1_048_576  # 1 MiB
 
@@ -749,7 +750,19 @@ def _run_scan_repo(args: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     raw_argv = list(sys.argv[1:] if argv is None else argv)
-    known_subcommands = {"audit", "audit-mcp", "probe", "scan-repo"}
+    known_subcommands = {
+        "audit",
+        "audit-mcp",
+        "probe",
+        "probe-x402",
+        "scan-repo",
+        "verify-audit-log",
+        "verify-receipt",
+        "verify-quote",
+        "keygen",
+        "sign-receipt",
+        "sign-quote",
+    }
     if "--auto" in raw_argv:
         first_positional = next((tok for tok in raw_argv if not tok.startswith("-")), None)
         if first_positional not in known_subcommands and "-h" not in raw_argv and "--help" not in raw_argv:
@@ -844,7 +857,55 @@ def main(argv: list[str] | None = None) -> int:
     p_sq.add_argument("--kid", required=True, help="Key ID (kid) matching jwks.json")
     p_sq.add_argument("--out", required=True, help="Output path for signed quote-lock JSON")
 
+    p_x402 = sub.add_parser(
+        "probe-x402",
+        help="Live zero-spend x402 v2 conformance & security probe (402 challenge, HSTS, <=8KiB header, SPEC_CLASS_09, /.well-known/x402, malformed resilience)",
+    )
+    p_x402.add_argument("url", help="Target x402 v2 endpoint URL (https://... or local http://... with --allow-private)")
+    p_x402.add_argument("--timeout", type=float, default=10.0, help="HTTP request timeout in seconds (default: 10)")
+    p_x402.add_argument("--allow-private", action="store_true", help="Allow private/loopback/HTTP endpoints (for local testing)")
+    p_x402.add_argument("--verify-notary", action="store_true", help="Also verify <origin>/notary/chain returns HTTP 200 with chain_valid=true")
+    p_x402.add_argument("--format", choices=("text", "json", "markdown"), default="text")
+
+    p_alog = sub.add_parser(
+        "verify-audit-log",
+        help="Verify SHA-256 RFC 8785 JCS hash-chained JSONL audit log emitted by argonmesh-proxy v1.2.0+",
+    )
+    p_alog.add_argument("jsonl_path", help="Path to JSONL proxy audit log file")
+    p_alog.add_argument("--format", choices=("text", "json"), default="text")
+
     args = parser.parse_args(raw_argv)
+
+    if args.command == "probe-x402":
+        try:
+            x402_report = probe_x402_endpoint(
+                args.url,
+                timeout=args.timeout,
+                allow_private=bool(args.allow_private),
+                verify_notary=bool(args.verify_notary),
+            )
+        except Exception as exc:
+            print(f"[ArgonMesh Gate] ERROR: {exc}", file=sys.stderr)
+            return 2
+        if args.format == "json":
+            print(json.dumps(x402_report.to_dict(), indent=2))
+        elif args.format == "markdown":
+            print(x402_report.to_markdown())
+        else:
+            print(x402_report.to_text())
+        return 0 if x402_report.passed else 1
+
+    if args.command == "verify-audit-log":
+        try:
+            chain_res = verify_proxy_audit_log(args.jsonl_path)
+        except Exception as exc:
+            print(f"[ArgonMesh Gate] ERROR: {exc}", file=sys.stderr)
+            return 2
+        if args.format == "json":
+            print(json.dumps(chain_res.to_dict(), indent=2))
+        else:
+            print(chain_res.to_text())
+        return 0 if chain_res.valid else 1
 
     if args.command == "keygen":
         import secrets
