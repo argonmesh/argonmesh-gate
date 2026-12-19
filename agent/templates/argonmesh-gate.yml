@@ -1,0 +1,24 @@
+name: ArgonMesh Gate (MCP & A2A Security Audit)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  argonmesh-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install argonmesh-gate
+        run: python -m pip install --upgrade "argonmesh-gate>=1.5.1,<2.0"
+      - name: Audit MCP configs & A2A AgentCards
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: argonmesh-gate scan-repo .

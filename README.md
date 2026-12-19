@@ -1,15 +1,15 @@
-# ArgonMesh Gate (`argonmesh-gate` · `v1.5.0`)
+# ArgonMesh Gate (`argonmesh-gate` · `v1.5.1`)
 
-[![ArgonMesh Gate](https://img.shields.io/badge/ArgonMesh_Gate-v1.5.0_IQ_150%2F150_Hybrid_PQC-10b981?style=flat-square)](https://argonmesh.com/?scan=https%3A%2F%2Fargonmesh.com%2F.well-known%2Fagent-card.json)
+[![ArgonMesh Gate](https://img.shields.io/badge/ArgonMesh_Gate-v1.5.1_IQ_150%2F150_Hybrid_PQC-10b981?style=flat-square)](https://argonmesh.com/?scan=https%3A%2F%2Fargonmesh.com%2F.well-known%2Fagent-card.json)
 [![PyPI](https://img.shields.io/pypi/v/argonmesh-gate?style=flat-square&color=0ea5e9)](https://pypi.org/project/argonmesh-gate/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-38bdf8?style=flat-square)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B_Zero--Deps-0ea5e9?style=flat-square)](pyproject.toml)
 
-AI agents with raw wallets & unsigned cards are one prompt-injection away from draining funds — **`argonmesh-gate v1.5.0`** probes live `x402 v2` endpoints, audits `mcp.json`/A2A AgentCards, and verifies Ed25519 receipts & proxy audit chains with **0 dependencies** (`0` third-party packages, `0` telemetry).
+AI agents with raw wallets & unsigned cards are one prompt-injection away from draining funds — **`argonmesh-gate v1.5.1`** probes live `x402 v2` endpoints, audits `mcp.json`/A2A AgentCards, verifies Ed25519 receipts & proxy audit chains, and ships a machine-readable agent adoption surface ([`AGENTS.md`](AGENTS.md) + [`agent/index.json`](agent/index.json)) with **0 dependencies** (`0` third-party packages, `0` telemetry).
 Runs as a Python 3.10+ CLI, library, `pre-commit` hook, and composite GitHub Action in clean-room CI or over DNS-pinned, SSRF-confined public HTTPS.
 
 ```bash
-pip install argonmesh-gate==1.5.0 && argonmesh-gate probe-x402 https://a2a-live-node.khoap1220.workers.dev/x402/testnet/audit --verify-notary
+pip install argonmesh-gate==1.5.1 && argonmesh-gate probe-x402 https://a2a-live-node.khoap1220.workers.dev/x402/testnet/audit --verify-notary
 ```
 
 ## Quick Drop-In: `pre-commit` (5 Lines) & GitHub Action PR Summary
@@ -19,7 +19,7 @@ pip install argonmesh-gate==1.5.0 && argonmesh-gate probe-x402 https://a2a-live-
 ```yaml
 repos:
   - repo: https://github.com/argonmesh/argonmesh-gate
-    rev: v1.5.0
+    rev: v1.5.1
     hooks:
       - id: argonmesh-gate-auto # or `argonmesh-gate-mcp` for staged *mcp*.json files
 ```

@@ -28,6 +28,7 @@ jobs:
         run: |
           python -B -m pytest -q
           python -B -m argonmesh_gate scan-repo .
+          python -B agent/verify_agent_surface.py --check
 
   live-self-audit:
     needs: test

@@ -1,6 +1,6 @@
 """ArgonMesh Gate — Zero-Dependency A2A v1.0.1, MCP Config, x402 v2 & Hybrid Post-Quantum Conformance Verifier."""
 
-__version__ = "1.5.0"
+__version__ = "1.5.1"
 
 from .cli import (  # noqa: E402
     discover_repo_targets,

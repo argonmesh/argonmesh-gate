@@ -1,0 +1,39 @@
+{
+  "schema": "argonmesh.agent-surface/1",
+  "package": "argonmesh-gate",
+  "version": "1.5.1",
+  "license": "MIT",
+  "pypi": "https://pypi.org/project/argonmesh-gate/",
+  "repository": "https://github.com/argonmesh/argonmesh-gate",
+  "custody_model": "read-only-non-custodial",
+  "dependencies": [],
+  "entrypoint_doc": "AGENTS.md",
+  "verification_command": "python -B agent/verify_agent_surface.py --check",
+  "consent_model": {
+    "rule": "user_merge_is_consent",
+    "auto_merge_allowed": false,
+    "touches_private_keys": false,
+    "pr_must_declare": [
+      "commands_executed_in_ci",
+      "sarif_upload_enabled",
+      "external_network_probes_if_any"
+    ]
+  },
+  "subcommands": [
+    {"name": "scan-repo", "example": "argonmesh-gate scan-repo .", "purpose": "Auto-discover and audit all mcp.json/JSONC and agent-card.json files across a repository"},
+    {"name": "audit-mcp", "example": "argonmesh-gate audit-mcp mcp.json", "purpose": "Audit an MCP server config for unpinned versions, missing artifact digests, command injection & secret leaks"},
+    {"name": "probe", "example": "argonmesh-gate probe https://example.com/.well-known/agent-card.json --strict-v1", "purpose": "Audit a live A2A v1.0.1 AgentCard + JWKS (RFC 8785 JCS, Ed25519 / Hybrid SLH-DSA, CWE-347)"},
+    {"name": "probe-x402", "example": "argonmesh-gate probe-x402 https://example.com/pay", "purpose": "Run passive unpaid x402 v2 conformance checks (P6 header <= 8 KiB, P10 /.well-known/x402, HSTS, HTTPS)"},
+    {"name": "verify-receipt", "example": "argonmesh-gate verify-receipt receipt.json --jwks jwks.json", "purpose": "Verify Ed25519-signed argonmesh.fulfillment-receipt/1 proof-of-fulfillment artifacts offline"},
+    {"name": "verify-quote-lock", "example": "argonmesh-gate verify-quote-lock quote.json --jwks jwks.json", "purpose": "Verify Ed25519-signed argonmesh.quote-lock/1 seller price-floor envelopes offline"},
+    {"name": "verify-audit-log", "example": "argonmesh-gate verify-audit-log audit.jsonl", "purpose": "Verify tamper-evident SHA-256 hash chain over argonmesh-proxy JSONL audit logs"}
+  ],
+  "templates": [
+    {
+      "id": "github-actions-ci",
+      "path": "agent/templates/argonmesh-gate.yml",
+      "target_hint": ".github/workflows/argonmesh-gate.yml",
+      "description": "Drop-in GitHub Actions workflow running argonmesh-gate scan-repo . on push and pull requests."
+    }
+  ]
+}

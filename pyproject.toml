@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "argonmesh-gate"
-version = "1.5.0"
+version = "1.5.1"
 description = "Zero-dependency A2A v1.0.1, MCP Config (mcp.json/JSONC), x402 v2 Conformance Prober, Hybrid Post-Quantum (Ed25519 + SLH-DSA) CI gate & B2A2A2C Ed25519 receipt/audit-chain verifier."
 readme = "README.md"
 requires-python = ">=3.10"
