@@ -44,7 +44,7 @@ Auto-discovers `.well-known/agent-card.json`, `agent-card.json`, `.cursor/mcp.js
 - **Verified A2A & MCP Exchange:** https://argonmesh.com/exchange/
 - **Open Deterministic Scoring Rubric (`0` Pay-to-Score):** [RUBRIC.md](RUBRIC.md)
 - **Standalone CWE-347 Adversarial JWS Test Vector Pack:** [`vectors/cwe347_adversarial_jws_vectors.json`](vectors/cwe347_adversarial_jws_vectors.json)
-- **Companion Full MCP Tool & Config Guard (`pip install argonmesh-mcp-guard` · `v1.0.0` live on PyPI):** https://github.com/khoap1220-hue/mcp-tool-guard
+- **Companion Full MCP Tool & Config Guard (`pip install argonmesh-mcp-guard` · `v1.0.0` live on PyPI):** https://github.com/argonmesh/mcp-tool-guard
 
 ---
 
@@ -85,8 +85,8 @@ Explicitly target an AgentCard or probe a live production domain post-deploy and
 ## Local CLI Usage
 
 ```bash
-# 0. Install v1.5.0 from PyPI (0 external dependencies)
-pip install argonmesh-gate==1.5.0
+# 0. Install v1.5.1 from PyPI (0 external dependencies)
+pip install argonmesh-gate==1.5.1
 
 # 1. Zero-config repository auto-scan (discovers agent-card.json + .cursor/.vscode/mcp.json)
 argonmesh-gate scan-repo
@@ -154,7 +154,7 @@ argonmesh-gate verify-audit-log proxy-audit.jsonl --format json
 python -B -m pytest -q
 ```
 
-### x402 v2 Conformance Prober & Proxy Audit-Chain Verification (`v1.5.0`)
+### x402 v2 Conformance Prober & Proxy Audit-Chain Verification (`v1.5.0+`)
 
 - **`probe-x402 <url> [--timeout 10] [--allow-private] [--verify-notary] [--format text|json|markdown]`**:
   - `X402-P1-CHALLENGE`: Verifies unpaid `GET` returns `HTTP 402` with `PAYMENT-REQUIRED` header.
